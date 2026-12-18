@@ -2,30 +2,31 @@
 
 An MCP server for researching stocks and ETFs beyond the US. Find global stock candidates, compare UCITS ETF costs and overlap, and inspect company risks from your MCP client. Every figure shows its date, reporting period and native currency, and missing data is reported as unknown. **Public research needs no API key or Bullrun account.** Connect your free Bullrun account when you want to save research, read your portfolios or create a reviewable paper-portfolio draft.
 
-**Free: 700 successful MCP tool calls per rolling 30 days. Pro and active trials: 1,000 successful tool calls per rolling 5 hours.** Bullrun Pro costs CHF 5/month or CHF 50/year. See [plans and subscription details](https://bull-run.org/pricing), then connect the account endpoint through OAuth to use your Pro allowance. Website screening and manual research have separate allowances.
+**Free for everyone: 700 successful MCP tool calls per rolling 30 days.** Bullrun has no paid plans; it runs on voluntary donations, which don't change any allowance ([how it's funded](https://bull-run.org/pricing)). Connect the account endpoint through OAuth for an allowance of your own. Website screening and manual research have separate allowances.
 
 [![Bullrun MCP server](https://mcprush.com/badge/bullrun-mcp/card.svg)](https://mcprush.com/to/bullrun-mcp?ref=badge) [![Bullrun Research MCP server](https://mcprush.com/badge/bullrun-research-mcp/card.svg)](https://mcprush.com/to/bullrun-research-mcp?ref=badge)
 
 | | |
 | --- | --- |
-| Public research | `https://mcp.bull-run.org/mcp` (Streamable HTTP) |
+| Public research | `https://mcp.bull-run.org/research/mcp` (39 read-only tools, Streamable HTTP, no sign-in) |
 | Personal research and portfolios | `https://mcp.bull-run.org/account/mcp` (OAuth) |
-| Research tools only, no sign-in | `https://mcp.bull-run.org/research/mcp` (the 39 research tools, no account tools or prompts) |
+| Full catalog | `https://mcp.bull-run.org/mcp` (48 tools and prompts, account tools require sign-in) |
 | Web app | [bull-run.org](https://bull-run.org) |
 | Registry | [`org.bull-run/bullrun`](https://registry.modelcontextprotocol.io/v0.1/servers?search=org.bull-run%2Fbullrun) |
 | Glama | [Server](https://glama.ai/mcp/servers/ferinator/bullrun-mcp) · [Connector](https://glama.ai/mcp/connectors/org.bull-run/bullrun) |
 | mcprush | [Bullrun MCP](https://mcprush.com/bull-run/bullrun-mcp) · [Bullrun Research](https://mcprush.com/bull-run/bullrun-research-mcp) (research tools only, with quotas per installation) |
 | Claude | [Bullrun research connector](https://claude.ai/directory/11ba8b53-a2ec-4029-87d6-030719898503) · [Setup guide](https://bull-run.org/connect-claude) |
+| Setup guides | [ChatGPT, Codex, Gemini, Claude, Cursor, VS Code and other MCP clients](https://bull-run.org/mcp) |
 | Privacy | [Privacy policy](https://bull-run.org/privacy) |
 
 ## Connect
 
-Add the hosted endpoint as a remote MCP server in your client. Public market research is anonymous. To save a research shortlist or work with your portfolios, add the account endpoint above and authorize the requested OAuth scopes. These features, including AI-generated drafts, are available to signed-in free accounts. Free use includes **700 successful MCP tool calls per rolling 30 days**, per free account or anonymous network, shared across the official public, research and OAuth endpoints. Connected Pro and active-trial accounts get **1,000 successful tool calls per rolling 5 hours**. Each successful call counts once, regardless of how much data it loads; failed calls use no allowance. Allowances refill automatically as earlier calls leave the rolling window. Temporary capacity limits and tool pacing may ask you to wait; follow the reply's retry guidance. Website and marketplace allowances are unchanged. Your shortlist persists in [Research Shortlist](https://bull-run.org/short-list), and paper drafts remain pending until you review and accept them. Saving never enables monitoring or email.
+Add the hosted endpoint as a remote MCP server in your client. Public market research is anonymous. To save a research shortlist or work with your portfolios, add the account endpoint above and authorize the requested OAuth scopes. These features, including AI-generated drafts, are available to signed-in free accounts. Free use includes **700 successful MCP tool calls per rolling 30 days**, per free account or anonymous network, shared across the official public, research and OAuth endpoints. Each successful call counts once, regardless of how much data it loads; failed calls use no allowance. Allowances refill automatically as earlier calls leave the rolling window. Temporary capacity limits and tool pacing may ask you to wait; follow the reply's retry guidance. Website and marketplace allowances are unchanged. Your shortlist persists in [Research Shortlist](https://bull-run.org/short-list), and paper drafts remain pending until you review and accept them. Saving never enables monitoring or email.
 
 ```json
 {
   "mcpServers": {
-    "bullrun": { "url": "https://mcp.bull-run.org/mcp" }
+    "bullrun": { "url": "https://mcp.bull-run.org/research/mcp" }
   }
 }
 ```
@@ -43,7 +44,7 @@ Configuration formats vary by client. See the [connection guide](docs/mcp-connec
 - “Compare the underlying overlap of these two ETFs.”
 - “Which companies share suppliers or customers with Apple?”
 
-Use the prompt menu for `find_ml_candidates` (compare model candidates with business fundamentals), `compare_ucits_costs` (fund-level cost comparison) and `research_shortlist_briefing` (review your saved queue). These workflows retrieve research; saving requires your instruction.
+On the full catalog or account connection, use the prompt menu for `find_ml_candidates` (compare model candidates with business fundamentals), `compare_ucits_costs` (fund-level cost comparison) and `research_shortlist_briefing` (review your saved queue after sign-in). Saving requires your instruction.
 
 ## Tools
 
@@ -88,7 +89,7 @@ Reconnect after changing endpoints; modern and compatibility sessions cannot be 
 
 Read the returned coverage and dates. Stored prices are daily observations, not live stock quotes. Technical indicators and price returns use stored closes; an adjusted total-return series is not implied. Weekly/monthly bars are aggregated from daily data. News reads return cached articles and, except on the research endpoint, can request a bounded background refresh; an empty result is not proof that no news exists.
 
-Consensus estimates use available Yahoo revenue/EPS targets and EPS revisions; EBITDA, management guidance and revenue revisions are not supplied by this feed. Estimate reads can queue a free consensus refresh, and US transcript reads a bounded import of the latest two calls from the existing free DefeatBeta source; the first cached response may be empty while that runs. The research endpoint (`/research/mcp`) queues nothing: its news, estimate and transcript reads return stored rows only, so every tool there is read-only. Non-US transcript coverage is not configured. Operating KPI observations remain limited to stored rows, with no broad KPI ingestion pipeline. Use `get_company_data_coverage` before relying on an optional dataset. Missing data is unknown. A risk band describes measured strain, and a model valuation gap describes relative pricing; neither is a price target or buy/sell recommendation.
+Consensus estimates use available revenue/EPS targets and EPS revisions; EBITDA, management guidance and revenue revisions are not supplied by this feed. Estimate reads can queue a free consensus refresh, and US transcript reads a bounded import of the latest two calls from the existing free source; the first cached response may be empty while that runs. The research endpoint (`/research/mcp`) queues nothing: its news, estimate and transcript reads return stored rows only, so every tool there is read-only. Non-US transcript coverage is not configured. Operating KPI observations remain limited to stored rows, with no broad KPI ingestion pipeline. Use `get_company_data_coverage` before relying on an optional dataset. Missing data is unknown. A risk band describes measured strain, and a model valuation gap describes relative pricing; neither is a price target or buy/sell recommendation.
 
 The same UCITS fund can trade on several venues under different symbols. Resolve ISINs with `get_etf_fund` and treat those listings as one holding when evaluating overlap.
 

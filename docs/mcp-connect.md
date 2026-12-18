@@ -4,40 +4,37 @@
 2. Copy the server URL into your assistant's custom MCP connection settings.
 3. Enable Bullrun in a chat and ask a research question.
 
-Bullrun runs a hosted **remote MCP server** at:
+Use the **read-only research server** for all the public setups below.
 
 ```
-https://mcp.bull-run.org/mcp
+https://mcp.bull-run.org/research/mcp
 ```
 
-It speaks **Streamable HTTP**. **Public research needs no API key or Bullrun account.**
-The hosted endpoint accepts anonymous research connections. OAuth 2.1 + PKCE is available
-for personal portfolios and saved drafts: authorize with Google when you need those tools.
-For account connections, use **`https://mcp.bull-run.org/account/mcp`** instead.
-That endpoint challenges the client into OAuth and supports the public research tools too.
-Use one of these endpoints per client: `/mcp` to try research anonymously, or
-`/account/mcp` to read portfolios and save research. Adding the public endpoint does not
-guarantee that a client will offer login. Anonymous stdio is also available.
+It speaks **Streamable HTTP** and exposes 39 tools. **Public research needs no API key or
+Bullrun account.** For personal portfolios, saved research and drafts, connect to
+**`https://mcp.bull-run.org/account/mcp`** in a supported client and authorize with Google.
+It offers all 48 tools and initiates OAuth. Existing connections to
+`https://mcp.bull-run.org/mcp` can still discover the full catalog, but anonymous callers
+cannot use the nine account tools. Choose one connection per client.
 
 The [MCP product page](https://bull-run.org/mcp) explains the workflows and endpoint choices.
 
 Find the existing listings on [Glama](https://glama.ai/mcp/connectors/org.bull-run/bullrun),
 [mcprush Bullrun](https://mcprush.com/bull-run/bullrun-mcp) and
 [mcprush Bullrun Research](https://mcprush.com/bull-run/bullrun-research-mcp).
-Bullrun Research is the marketplace research connection; its plans and installation quotas
-are separate from Bullrun Pro. For Claude, use the
+Bullrun Research on the marketplace has separate plans and installation quotas.
+For Claude, use the
 [existing directory listing](https://claude.ai/directory/11ba8b53-a2ec-4029-87d6-030719898503)
 or the [setup guide](https://bull-run.org/connect-claude).
 
 <details>
 <summary>Usage limits</summary>
 
-Free use includes **700 successful MCP tool calls per rolling 30 days**, per free account
-or anonymous network, shared across the official public, research and OAuth endpoints.
-Connected Pro and active-trial accounts get **1,000 successful tool calls per rolling 5 hours**.
-Each successful call counts once, regardless of how much data it loads; failed calls use no
-allowance. Every feature is available on a free Bullrun account; signing in enables personal
-tools without increasing the free account's 700-call cap. Allowances refill automatically as
+The hosted service is free for everyone and includes **700 successful MCP tool calls per
+rolling 30 days** per account or anonymous network across the official public, research
+and OAuth endpoints. Each successful call counts once, regardless of how much data it
+loads. Failed calls use no allowance. Signing in enables personal tools and gives you an
+individual allowance. Donations do not increase the limit. Allowances refill automatically as
 earlier calls leave the rolling window. Temporary capacity limits and tool pacing may ask you
 to wait; follow the retry guidance in the reply. MCP allowances are separate from website
 and marketplace policies, which are unchanged.
@@ -64,16 +61,15 @@ when needed; pass `periodType` and `years` explicitly in a tool call.
   selection criteria (`find_stock_peers`).
 - **Inspect price history and technicals** (`get_stock_price_history`) using stored daily
   bars, optionally aggregated weekly/monthly. **Read company news** (`get_company_news`)
-  with publication dates and freshness; reads may request a bounded background refresh.
+  with publication dates and freshness. The research endpoint reads stored data only.
 
 - **Screen the global universe** — filter by sector / industry / country / market cap, sort by
   P/E, dividend yield, revenue or revenue growth (`screen_stocks`).
 - **Pull a full company snapshot** — identity (ISIN/LEI/CIK), latest price, valuation,
   financials and a description for one ticker (`get_stock_metrics`), or 1–15 years of history
   (`get_financial_history`), quality/moat & capital-allocation metrics (`get_quality_moat_metrics`),
-  revenue breakdowns and available forward revenue/EPS estimates. US transcript reads
-  can queue the latest two calls from the free DefeatBeta source; cached reads can be
-  empty before refresh completes. Operating KPI observations and non-US transcripts
+  revenue breakdowns and available forward revenue/EPS estimates. Stored US transcripts
+  can be missing. Operating KPI observations and non-US transcripts
   remain limited; check `get_company_data_coverage` before promising these datasets.
 - **Read Bullrun's valuation model** — the gap between the P/E (or price/sales) a stock's
   fundamentals typically command and what it trades at, the implied model-typical P/E, and a
@@ -131,16 +127,49 @@ Free is limited to one custom connector. Organization controls may apply.
 See [Claude's current setup guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 1. Open **Customize → Connectors → Add custom connector** (the location can vary by client).
-2. Name it `Bullrun`. For anonymous research paste `https://mcp.bull-run.org/mcp`;
+2. Name it `Bullrun`. For anonymous research paste `https://mcp.bull-run.org/research/mcp`;
    for portfolios and saving paste `https://mcp.bull-run.org/account/mcp`.
 3. Review the detected authentication settings. The account endpoint opens Bullrun sign-in
    and authorization; anonymous research does not require that step.
 4. In a chat, open the tools menu to confirm the Bullrun tools are available.
 
+## ChatGPT on the web
+
+1. Open [Plugins](https://chatgpt.com/plugins) and select **+ → Add custom MCP server**.
+   If unavailable, check [account and workspace permissions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+   with your admin.
+2. Name the connection Bullrun, enter `https://mcp.bull-run.org/research/mcp` and choose
+   **No authentication**.
+3. Review the warning. If you agree, choose **Create as a plugin**. Review the discovered tools,
+   then select Bullrun in a conversation.
+
+## OpenAI Codex
+
+In the desktop app, open **Settings → MCP servers → Add server**. Name it `bullrun`, choose
+**Streamable HTTP**, paste `https://mcp.bull-run.org/research/mcp`, save and restart.
+Use `/mcp` to check the connection.
+
+Alternatively, set it up with the [Codex CLI](https://developers.openai.com/codex/mcp).
+
+```bash
+codex mcp add bullrun --url https://mcp.bull-run.org/research/mcp
+codex mcp list
+```
+
+## Google Gemini
+
+[Google currently requires](https://support.google.com/gemini/answer/17209137?hl=en)
+English, US location, age 18 or over, a personal Google Account and History enabled.
+Work and school accounts are ineligible.
+
+1. On a computer, open [Connected Apps](https://gemini.google.com/apps) in Gemini settings.
+2. Under **Custom apps**, enter `https://mcp.bull-run.org/research/mcp` and select **Next**.
+3. Complete setup, then type `@` and select Bullrun in Gemini on the web or mobile.
+
 ## Claude Code (CLI)
 
 ```bash
-claude mcp add --transport http bullrun https://mcp.bull-run.org/mcp
+claude mcp add --transport http bullrun https://mcp.bull-run.org/research/mcp
 ```
 
 For portfolios and saved research, add the account endpoint instead:
@@ -158,7 +187,7 @@ server-management controls rather than adding two copies of the same tool catalo
 One-click — paste this into your browser (or use an "Add to Cursor" button that points here):
 
 ```
-cursor://anysphere.cursor-deeplink/mcp/install?name=bullrun&config=eyJ1cmwiOiJodHRwczovL21jcC5idWxsLXJ1bi5vcmcvbWNwIn0=
+cursor://anysphere.cursor-deeplink/mcp/install?name=bullrun&config=eyJ1cmwiOiJodHRwczovL21jcC5idWxsLXJ1bi5vcmcvcmVzZWFyY2gvbWNwIn0=
 ```
 
 Or edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (per-project):
@@ -167,7 +196,7 @@ Or edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (per-project):
 {
   "mcpServers": {
     "bullrun": {
-      "url": "https://mcp.bull-run.org/mcp"
+      "url": "https://mcp.bull-run.org/research/mcp"
     }
   }
 }
@@ -186,7 +215,7 @@ Add `.vscode/mcp.json` to your workspace (or use the global config):
   "servers": {
     "bullrun": {
       "type": "http",
-      "url": "https://mcp.bull-run.org/mcp"
+      "url": "https://mcp.bull-run.org/research/mcp"
     }
   }
 }
@@ -195,16 +224,26 @@ Add `.vscode/mcp.json` to your workspace (or use the global config):
 The public URL above is anonymous. Replace it with
 `https://mcp.bull-run.org/account/mcp` when you want VS Code to prompt for account authorization.
 
+## Other MCP clients
+
+Add a remote server called Bullrun, choose **Streamable HTTP**, enter
+`https://mcp.bull-run.org/research/mcp` and select no authentication. Leave credentials
+and custom headers empty. Connect, refresh the tools and check for `search_stocks`.
+Try asking Bullrun to find Nestlé's Swiss listing and show the date of its last stored close.
+
 ## MCP Inspector (to explore the tools)
 
 ```bash
 npx -y @modelcontextprotocol/inspector
 ```
 
-In the UI: **Transport = Streamable HTTP**, **URL = `https://mcp.bull-run.org/mcp`**, Connect.
+Choose **Streamable HTTP**, enter `https://mcp.bull-run.org/research/mcp` and select **Connect**.
 For account authorization use `https://mcp.bull-run.org/account/mcp` instead.
 
 ## Useful starting prompts
+
+These named MCP prompts are available on the full catalog. For the research-only connection,
+ask the equivalent public research question in your own words.
 
 - `find_ml_candidates`: discover a small list from stored ML scores, then compare fundamentals,
   quality and measured risk. Valuation gaps are descriptive context; forecast ranks are not price targets.

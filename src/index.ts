@@ -96,6 +96,18 @@ app.get("/.well-known/glama.json", (_req: Request, res: Response) => {
   });
 });
 
+// Public proof from the OpenAI plugin dashboard. Serve one unmodified token or nothing.
+const OPENAI_APPS_CHALLENGE = process.env.OPENAI_APPS_CHALLENGE ?? "";
+app.get("/.well-known/openai-apps-challenge", (_req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.type("text/plain");
+  if (!OPENAI_APPS_CHALLENGE || /[^A-Za-z0-9._~+/:=-]/.test(OPENAI_APPS_CHALLENGE)) {
+    res.status(404).end();
+    return;
+  }
+  res.send(OPENAI_APPS_CHALLENGE);
+});
+
 /** Public, optional mcprush domain-ownership proof; independent of gateway credentials. */
 const MCPRUSH_DOMAIN_CLAIM = process.env.MCPRUSH_DOMAIN_CLAIM ?? "";
 app.get("/.well-known/mcprush.com-claim.txt", (_req: Request, res: Response) => {

@@ -96,6 +96,20 @@ after(async () => {
   if (apiServer) await new Promise(resolve => apiServer.close(resolve))
 })
 
+test('OpenAI verification serves only a single configured token as exact plain text without auth', async () => {
+  const token = 'example-verify_token.eX4='
+  for (const challenge of [token, '', 'one\ntwo', 'token\n', '["one","two"]']) {
+    const app = await startApp({ OPENAI_APPS_CHALLENGE: challenge })
+    try {
+      const response = await fetch(app.url + '/.well-known/openai-apps-challenge')
+      assert.equal(response.status, challenge === token ? 200 : 404)
+      assert.match(response.headers.get('content-type'), /^text\/plain\b/)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      assert.equal(await response.text(), challenge === token ? token : '')
+    } finally { await stopApp(app) }
+  }
+})
+
 test('the research path serves exactly the example-covered research catalog without sign-in', async () => {
   // MCP_REQUIRE_AUTH=true closes /mcp, but the research path stays open.
   const app = await startApp()
