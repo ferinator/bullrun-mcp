@@ -2,7 +2,7 @@
 
 An MCP server for researching stocks and ETFs beyond the US. Find global stock candidates, compare UCITS ETF costs and overlap, and inspect company risks from your MCP client. Every figure shows its date, reporting period and native currency, and missing data is reported as unknown. **Public research needs no API key or Bullrun account.** Connect your free Bullrun account when you want to save research, read your portfolios or create a reviewable paper-portfolio draft.
 
-**Free for everyone: 700 successful MCP tool calls per rolling 30 days.** Bullrun has no paid plans; it runs on voluntary donations, which don't change any allowance ([how it's funded](https://bull-run.org/pricing)). Connect the account endpoint through OAuth for an allowance of your own. Website screening and manual research have separate allowances.
+**Free for everyone: 500 successful MCP tool calls per rolling 24 hours.** Bullrun has no paid plans; it runs on voluntary donations, which don't change any allowance ([how it's funded](https://bull-run.org/pricing)). Connect the account endpoint through OAuth for an allowance of your own. Website screening and manual research have separate allowances.
 
 [![Bullrun MCP server](https://mcprush.com/badge/bullrun-mcp/card.svg)](https://mcprush.com/to/bullrun-mcp?ref=badge) [![Bullrun Research MCP server](https://mcprush.com/badge/bullrun-research-mcp/card.svg)](https://mcprush.com/to/bullrun-research-mcp?ref=badge)
 
@@ -21,7 +21,7 @@ An MCP server for researching stocks and ETFs beyond the US. Find global stock c
 
 ## Connect
 
-Add the hosted endpoint as a remote MCP server in your client. Public market research is anonymous. To save a research shortlist or work with your portfolios, add the account endpoint above and authorize the requested OAuth scopes. These features, including AI-generated drafts, are available to signed-in free accounts. Free use includes **700 successful MCP tool calls per rolling 30 days**, per free account or anonymous network, shared across the official public, research and OAuth endpoints. Each successful call counts once, regardless of how much data it loads; failed calls use no allowance. Allowances refill automatically as earlier calls leave the rolling window. Temporary capacity limits and tool pacing may ask you to wait; follow the reply's retry guidance. Website and marketplace allowances are unchanged. Your shortlist persists in [Research Shortlist](https://bull-run.org/short-list), and paper drafts remain pending until you review and accept them. Saving never enables monitoring or email.
+Add the hosted endpoint as a remote MCP server in your client. Public market research is anonymous. To save a research shortlist or work with your portfolios, add the account endpoint above and authorize the requested OAuth scopes. These features, including AI-generated drafts, are available to signed-in free accounts. Free use includes **500 successful MCP tool calls per rolling 24 hours**, per free account or anonymous network, shared across the official public, research and OAuth endpoints. Each successful call counts once, regardless of how much data it loads; failed calls use no allowance. Allowances refill automatically as earlier calls leave the rolling window. Temporary capacity limits and tool pacing may ask you to wait; follow the reply's retry guidance. Website and marketplace allowances are unchanged. Your shortlist persists in [Research Shortlist](https://bull-run.org/short-list), and paper drafts remain pending until you review and accept them. Saving never enables monitoring or email.
 
 ```json
 {
@@ -48,7 +48,7 @@ On the full catalog or account connection, use the prompt menu for `find_ml_cand
 
 ## Tools
 
-Version 0.9.0 exposes 48 focused tools in both hosted and local builds (39 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
+Version 0.9.1 exposes 48 focused tools in both hosted and local builds (39 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
 
 The hosted server and local stdio build support MCP 2026-07-28 and older initialization-based clients. Existing server URLs and OAuth requirements stay the same; reconnect if your client caches the catalog. Server guidance is shorter, and `get_financial_history` defaults to five fiscal years of annual statements. Request `years` (1-15) and `periodType: "quarterly"` or `"both"` explicitly when you need more detail. Responses retain dates, currencies, coverage and growth summaries.
 

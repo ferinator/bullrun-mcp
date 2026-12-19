@@ -212,29 +212,27 @@ test('only an MCP allowance 429 is read as a run-out notice', () => {
   assert.equal(parseQuotaNotice('Please wait a minute'), undefined)
 })
 
-test('free read allowances explain Pro subscriptions and the appropriate account handoff', () => {
+test('free read allowances name the limit and the account handoff, and sell nothing', () => {
   const at = '2026-11-20T10:05:00Z'
   const anonMonth = allowanceMessage({ pool: 'caller', window: '30d', limit: 3500, resetAt: at }, { signedIn: false, marketplace: false })
   assert.match(anonMonth, /This connection.*free research limit/)
   assert.match(anonMonth, /3,500 data reads per rolling 30 days/)
   assert.match(anonMonth, /starts refilling at 10:05 UTC on 20 Nov 2026 \(in about [^)]+\)/)
-  assert.match(anonMonth, /New accounts.*14-day free trial, no card needed/)
-  assert.ok(anonMonth.includes(`[Connect your account](${ACCOUNT_SETUP_URL})`))
-  assert.match(anonMonth, /in your AI app to use its limits/)
-  assert.ok(anonMonth.includes(`[Get higher limits with Bullrun Pro](${PRICING_URL}?utm_source=mcp&utm_medium=assistant&utm_campaign=allowance&utm_content=caller_30d)`))
+  assert.ok(anonMonth.includes(`[Connect a free account](${ACCOUNT_SETUP_URL})`))
+  assert.match(anonMonth, /in your AI app for an allowance of your own/)
   const anonDay = allowanceMessage({ pool: 'caller', window: '24h', limit: 500, resetAt: at }, { signedIn: false, marketplace: false })
   assert.match(anonDay, /This connection.*500 data reads per rolling 24 hours/)
   assert.match(anonDay, /starts refilling at/)
-  assert.ok(anonDay.includes('utm_content=caller_24h'))
-  // A connected free account gains Pro limits when that same account subscribes; no reconnect is required.
+  assert.ok(anonDay.includes(`[Connect a free account](${ACCOUNT_SETUP_URL})`))
+  // A connected account has nothing to upgrade: every account has the same limit.
   const account = allowanceMessage({ pool: 'account', window: '30d', limit: 10500, resetAt: at }, { signedIn: true, marketplace: false })
   assert.match(account, /Your Bullrun account.*10,500 data reads per rolling 30 days/)
-  assert.ok(account.includes(PRICING_URL) && !account.includes(ACCOUNT_SETUP_URL))
-  assert.match(account, /Upgrade the account already connected/)
-  assert.doesNotMatch(account, /Connect your account|reconnect|trial/)
+  assert.ok(!account.includes(ACCOUNT_SETUP_URL))
+  assert.match(account, /The limit is the same for every account/)
+  assert.doesNotMatch(account, /Connect a free account|reconnect/)
   for (const text of [anonMonth, anonDay, account]) {
-    assert.match(text, /CHF 5\/month or CHF 50\/year/)
-    assert.match(text, /Pro usage limits apply/)
+    assert.ok(!text.includes(PRICING_URL))
+    assert.doesNotMatch(text, /\bPro\b|CHF|subscri|upgrade|trial|higher limits/i)
     assert.doesNotMatch(text, /account\/mcp|per minute|could not be loaded|not stored|unlimited|remove the .*caps|today's|this month's/)
   }
   for (const text of [anonMonth, anonDay]) {
@@ -257,7 +255,7 @@ test('shared capacity, probes, Pro and marketplace limits do not send callers to
   assert.match(probe, /shared health-check limit.*100 data reads per rolling 24 hours/)
   assert.ok(!probe.includes(ACCOUNT_SETUP_URL))
   const pro = allowanceMessage({ pool: 'pro', window: '5h', limit: 1000, resetAt: at }, { signedIn: true, marketplace: false })
-  assert.match(pro, /Bullrun Pro research limit.*1,000 data reads per rolling 5 hours/)
+  assert.match(pro, /research limit.*1,000 data reads per rolling 5 hours/)
   const marketplace = allowanceMessage({ pool: 'installation', window: '24h', limit: 10000, resetAt: at }, { signedIn: false, marketplace: true })
   assert.match(marketplace, /10,000 data reads per rolling 24 hours/)
   // Marketplace context must never redirect installation billing to Bullrun, whatever notice arrives.
@@ -304,15 +302,15 @@ test('a run-out mid-call answers with the allowance message, however the tool ha
     const text = result.content[0].text
     assert.match(text, signedIn ? /Your Bullrun account.*free research limit/ : /This connection.*free research limit/)
     assert.match(text, signedIn ? /10,500 data reads per rolling 30 days/ : /3,500 data reads per rolling 30 days/)
-    assert.ok(text.includes(PRICING_URL))
+    assert.ok(!text.includes(PRICING_URL))
     assert.doesNotMatch(text, /account\/mcp/)
     if (signedIn) {
-      assert.match(text, /Upgrade the account already connected/)
+      assert.match(text, /The limit is the same for every account/)
       assert.ok(!text.includes(ACCOUNT_SETUP_URL))
       assert.doesNotMatch(text, /reconnect|trial/)
     } else {
-      assert.ok(text.includes(`[Connect your account](${ACCOUNT_SETUP_URL})`))
-      assert.match(text, /in your AI app to use its limits/)
+      assert.ok(text.includes(`[Connect a free account](${ACCOUNT_SETUP_URL})`))
+      assert.match(text, /in your AI app for an allowance of your own/)
     }
     assert.equal(result.content.length, 1)
   }

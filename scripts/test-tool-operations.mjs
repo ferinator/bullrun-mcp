@@ -166,11 +166,12 @@ test('invalid operation receipt is refused before executing a callback', async (
   assert.equal(finish().length, 0)
 })
 
-test('Pro call limit names successful calls and its refill, without an upgrade prompt', async () => {
+test('the old Pro pool, if ever reached, names successful calls and its refill, without an upgrade prompt', async () => {
   mode = 'pro-spent'
   const result = await runWithAuth({ token: 'test-token', userId: 42, scopes: ['read:market'] }, () => invoke(async () => { throw new Error('must not run') }))
   assert.equal(result.isError, true)
-  assert.match(result.content[0].text, /Pro limit of 1,000 successful tool calls per rolling 5 hours/)
+  assert.match(result.content[0].text, /limit of 1,000 successful tool calls per rolling 5 hours/)
+  assert.doesNotMatch(result.content[0].text, /\bPro\b/)
   assert.match(result.content[0].text, /starts refilling at/)
   assert.doesNotMatch(result.content[0].text, /pricing|trial|Upgrade|data reads/)
 })

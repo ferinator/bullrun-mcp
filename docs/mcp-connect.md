@@ -30,8 +30,8 @@ or the [setup guide](https://bull-run.org/connect-claude).
 <details>
 <summary>Usage limits</summary>
 
-The hosted service is free for everyone and includes **700 successful MCP tool calls per
-rolling 30 days** per account or anonymous network across the official public, research
+The hosted service is free for everyone and includes **500 successful MCP tool calls per
+rolling 24 hours** per account or anonymous network across the official public, research
 and OAuth endpoints. Each successful call counts once, regardless of how much data it
 loads. Failed calls use no allowance. Signing in enables personal tools and gives you an
 individual allowance. Donations do not increase the limit. Allowances refill automatically as
@@ -46,7 +46,7 @@ and marketplace policies, which are unchanged.
 
 ## Protocol compatibility and response size
 
-Bullrun 0.9.0 supports the current MCP 2026-07-28 protocol and older clients that use
+Bullrun 0.9.1 supports the current MCP 2026-07-28 protocol and older clients that use
 an `initialize` handshake, over the same server URLs. Existing authentication and
 tool access do not change. Reconnect if your assistant keeps an older cached catalog.
 

@@ -1,15 +1,16 @@
 /**
  * Turns bullrun-api's "allowance ran out" 429 into one plain message for the caller: which
- * allowance ran out, when it starts coming back, and how a free first-party caller can subscribe to Pro.
- * Shared capacity, Pro fair-use and marketplace limits have their own next steps.
- * It stays distinct from coverage answers ("no data stored") and from the per-minute pacing message.
+ * allowance ran out, when it starts coming back, and, for an anonymous caller, that a free
+ * account has an allowance of its own. Shared capacity and marketplace limits have their own
+ * next steps. It stays distinct from coverage answers ("no data stored") and from the
+ * per-minute pacing message.
+ *
+ * Since 2026-12-16 nothing is sold: Bullrun is free and runs on donations that buy nothing.
+ * So no message may offer a way to pay past a limit, and none links to a plans page.
  */
 export const ACCOUNT_SETUP_URL = "https://bull-run.org/mcp#mcp-connect";
+/** The free-for-everyone page. No run-out message links it: it is exported for tests that check so. */
 export const PRICING_URL = "https://bull-run.org/pricing";
-/** As the plans page shows them (gui/src/components/PricingPage.tsx). */
-const PRO_PRICES = "CHF 5/month or CHF 50/year";
-/** AppUser.TRIAL_DAYS: every new Bullrun account starts with this much Pro, no card. */
-const TRIAL_DAYS = 14;
 
 /** The body of an MCP 429 from RateLimitFilter: which pool and window ran out, its size, when reads free up. */
 export interface QuotaNotice {
@@ -58,23 +59,11 @@ function whenUsageReturns(resetAt: string | undefined, now: Date): string {
 
 const reads = (limit: number) => `${limit.toLocaleString("en-US")} data reads`;
 
-/** Tagged so the admin MCP funnel can count plans-page visits that started at a run-out message. */
-function pricingLink(notice: QuotaNotice): string {
-  const url = new URL(PRICING_URL);
-  url.searchParams.set("utm_source", "mcp");
-  url.searchParams.set("utm_medium", "assistant");
-  url.searchParams.set("utm_campaign", "allowance");
-  url.searchParams.set("utm_content", `${notice.pool}_${notice.window}`.toLowerCase().replace(/[^a-z0-9_]/g, "_"));
-  return url.toString();
-}
-
-function proGuidance(signedIn: boolean, plans: string): string {
-  return `[Get higher limits with Bullrun Pro](${plans}) — ${PRO_PRICES}. `
-    + (signedIn
-      ? "Upgrade the account already connected to your AI app. "
-      : `New accounts get a ${TRIAL_DAYS}-day free trial, no card needed. `
-        + `[Connect your account](${ACCOUNT_SETUP_URL}) in your AI app to use its limits. `)
-    + "Pro usage limits apply.";
+/** What a caller can do next: an anonymous one can connect a free account for its own allowance. */
+function nextStep(signedIn: boolean): string {
+  return signedIn
+    ? "The limit is the same for every account."
+    : `[Connect a free account](${ACCOUNT_SETUP_URL}) in your AI app for an allowance of your own.`;
 }
 
 export function allowanceMessage(notice: QuotaNotice, caller: { signedIn: boolean; marketplace: boolean },
@@ -82,23 +71,22 @@ export function allowanceMessage(notice: QuotaNotice, caller: { signedIn: boolea
   const month = notice.window === "30d";
   const span = month ? "30 days" : notice.window === "24h" ? "24 hours" : notice.window.replace(/h$/, " hours");
   const back = whenUsageReturns(notice.resetAt, now);
-  const subscribe = (signedIn: boolean) => proGuidance(signedIn, pricingLink(notice));
   if (notice.pool === "mcp_calls") {
-    if (!month && caller.signedIn && !caller.marketplace) {
-      return `You've reached your Bullrun Pro limit of ${notice.limit.toLocaleString("en-US")} successful tool calls per rolling ${span}. `
+    if (!month && notice.window !== "24h" && caller.signedIn && !caller.marketplace) {
+      return `You've reached the limit of ${notice.limit.toLocaleString("en-US")} successful tool calls per rolling ${span}. `
         + `${back} Failed calls don't count.`;
     }
     const owner = caller.marketplace ? "Your marketplace installation" : caller.signedIn ? "Your Bullrun account" : "This network";
-    return `${owner} has reached its free limit of ${notice.limit.toLocaleString("en-US")} successful tool calls per rolling 30 days. `
-      + `${back} Failed calls don't count. `
-      + (caller.marketplace ? "" : subscribe(caller.signedIn));
+    return `${owner} has reached its free limit of ${notice.limit.toLocaleString("en-US")} successful tool calls per rolling ${span}. `
+      + `${back} Failed calls don't count.`
+      + (caller.marketplace ? "" : ` ${nextStep(caller.signedIn)}`);
   }
 
   if (caller.marketplace || notice.pool === "installation") {
     return `Your marketplace installation has reached its research limit (${reads(notice.limit)} per rolling ${span}). ${back}`;
   }
   if (notice.pool === "pro") {
-    return `You've reached your Bullrun Pro research limit (${reads(notice.limit)} per rolling ${span}). ${back}`;
+    return `You've reached the research limit (${reads(notice.limit)} per rolling ${span}). ${back}`;
   }
   if (notice.pool === "probe") {
     return `Bullrun's shared health-check limit has been reached (${reads(notice.limit)} per rolling ${span}). ${back}`;
@@ -110,7 +98,7 @@ export function allowanceMessage(notice: QuotaNotice, caller: { signedIn: boolea
   const signedIn = notice.pool === "account" || caller.signedIn;
   const owner = signedIn ? "Your Bullrun account" : "This connection";
   return `${owner} has reached its free research limit (${reads(notice.limit)} per rolling ${span}). ${back} `
-    + subscribe(signedIn);
+    + nextStep(signedIn);
 }
 
 /** Short label for the mcp_tool_call analytics row, e.g. "caller:30d". */

@@ -138,10 +138,11 @@ test("compact server instructions retain account, data-coverage and research-onl
       }
       if (options.marketplace) {
         assert.match(text, /Mcprush enforces subscription call allowances/);
-        assert.doesNotMatch(text, /700 successful tool calls/);
+        assert.doesNotMatch(text, /500 successful tool calls/);
       } else {
-        assert.match(text, /700 successful tool calls per rolling 30 days/);
-        assert.match(text, /1,000 successful tool calls per rolling 5 hours/);
+        assert.match(text, /500 successful tool calls per rolling 24 hours/);
+        // Bullrun sells nothing since 2026-12-16: no account is told of a bigger allowance.
+        assert.doesNotMatch(text, /\bPro\b|trial|1,000 successful tool calls/);
       }
       if (options.researchOnly || options.marketplace) {
         for (const name of ["list_portfolios", "save_research_shortlist", "create_portfolio_draft"]) assert.equal(text.includes(name), false);

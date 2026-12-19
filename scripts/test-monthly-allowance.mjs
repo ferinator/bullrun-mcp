@@ -27,9 +27,9 @@ beforeEach(() => {
     calls.push({ path, body, headers: options.headers })
     if (path.endsWith('/reserve')) {
       if (mode === 'down') throw new Error('connection failed')
-      if (mode === 'spent') return Response.json({ error: 'quota_exceeded', pool: 'mcp_calls', window: '30d', limit: 700, resetAt: '2026-11-20T12:00:00Z' }, { status: 429 })
+      if (mode === 'spent') return Response.json({ error: 'quota_exceeded', pool: 'mcp_calls', window: '24h', limit: 500, resetAt: '2026-11-20T12:00:00Z' }, { status: 429 })
       return Response.json({ allowed: true, operationId: body.operationId, principalKey: body.userId ? `user:${body.userId}` : 'ip:test',
-        expiresAt: new Date(Date.now() + 300000).toISOString(), window: mode === 'pro' ? '5h' : '30d', maxRequests: 1024 })
+        expiresAt: new Date(Date.now() + 300000).toISOString(), window: mode === 'pro' ? '5h' : '24h', maxRequests: 1024 })
     }
     if (path.endsWith('/finish')) {
       finishes++
@@ -70,7 +70,7 @@ test('tool errors and thrown exceptions release their reservation', async () => 
 })
 
 for (const signedIn of [false, true]) {
-  test(`the 701st ${signedIn ? 'account' : 'anonymous'} call explains Pro and its account connection before any research runs`, async () => {
+  test(`the 501st ${signedIn ? 'account' : 'anonymous'} call explains the free limit, without selling anything, before any research runs`, async () => {
     mode = 'spent'
     let ran = false
     const run = () => invoke(async () => { ran = true; return { content: [] } })
@@ -78,22 +78,20 @@ for (const signedIn of [false, true]) {
     assert.equal(ran, false)
     assert.equal(result.isError, true)
     const text = result.content[0].text
-    assert.match(text, /700 successful tool calls per rolling 30 days/)
+    assert.match(text, /500 successful tool calls per rolling 24 hours/)
     assert.match(text, signedIn ? /Your Bullrun account/ : /This network/)
     assert.match(text, /starts refilling at 12:00 UTC on 20 Nov 2026 \(in about [^)]+\)/)
     assert.match(text, /Failed calls don't count/)
-    assert.ok(text.includes(`[Get higher limits with Bullrun Pro](${PRICING_URL}?utm_source=mcp&utm_medium=assistant&utm_campaign=allowance&utm_content=mcp_calls_30d)`))
-    assert.match(text, /CHF 5\/month or CHF 50\/year/)
-    assert.match(text, /Pro usage limits apply/)
+    assert.ok(!text.includes(PRICING_URL))
+    assert.doesNotMatch(text, /\bPro\b|CHF|subscri|upgrade|trial|higher limits/i)
     if (signedIn) {
-      assert.match(text, /Upgrade the account already connected/)
+      assert.match(text, /The limit is the same for every account/)
       assert.ok(!text.includes(ACCOUNT_SETUP_URL))
-      assert.doesNotMatch(text, /Connect your account|reconnect|trial/)
+      assert.doesNotMatch(text, /Connect a free account|reconnect/)
       assert.equal(calls[0].headers.authorization, 'Bearer test-bearer')
     } else {
-      assert.match(text, /New accounts.*14-day free trial, no card needed/)
-      assert.ok(text.includes(`[Connect your account](${ACCOUNT_SETUP_URL})`))
-      assert.match(text, /in your AI app to use its limits/)
+      assert.ok(text.includes(`[Connect a free account](${ACCOUNT_SETUP_URL})`))
+      assert.match(text, /in your AI app for an allowance of your own/)
       const visible = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
       assert.ok(visible.trim().split(/\s+/).length < 110, 'anonymous quota guidance stays short')
     }
@@ -142,7 +140,7 @@ test('Pro and trial calls also reserve and settle one successful tool unit', asy
   assert.equal(calls.at(-1).body.success, true)
 })
 
-test('marketplace plans use their own gateway allowance without a duplicate 700-call charge', async () => {
+test('marketplace plans use their own gateway allowance without a duplicate 500-call charge', async () => {
   const result = await runWithGateway({ listingId: 'research', installationId: 'buyer', deadline: Date.now() + 10000 },
     () => invoke(async () => ({ content: [] })))
   assert.equal(result.isError, undefined)

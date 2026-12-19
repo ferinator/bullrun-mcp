@@ -10,7 +10,7 @@
     {
       "name": "bullrun",
       "source": "./plugin",
-      "description": "Compare UCITS fund fees and holdings, or explore company financials, risks and valuation signals. Public research needs no account or API key.",
+      "description": "Compare UCITS fund fees and holdings, or explore company financials, risks and valuation signals. Public research needs no account or API key. Free use includes 500 successful tool calls per rolling 24 hours, shared by anonymous network.",
       "category": "finance"
     }
   ]

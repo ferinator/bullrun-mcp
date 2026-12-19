@@ -96,7 +96,7 @@ const PORTFOLIO_GUIDANCE = [
   "If a draft request is specific, proceed. Otherwise ask once, at most three multiple-choice questions with defaults: new portfolio style, region and size; additions need portfolio and number of ideas. Honor 'just pick for me' and do not re-ask supplied details.",
   "save_research_shortlist saves only explicit user-selected tickers; list_research_shortlist reads them. Require write:shortlist/read:shortlist scopes respectively. Saving enables no monitoring or email.",
 ].join(" ") + " ";
-const USAGE_GUIDANCE = "Official public, research and OAuth connections share 700 successful tool calls per rolling 30 days, per free account or anonymous network. Connected Pro and active trials get 1,000 successful tool calls per rolling 5 hours. Each successful call counts once regardless of backend reads; failures use no allowance. Earlier calls leaving the window refill it. Follow retry guidance for pacing/capacity limits and relay allowance messages as given. Website and marketplace allowances are separate.";
+const USAGE_GUIDANCE = "Official public, research and OAuth connections share 500 successful tool calls per rolling 24 hours, per free account or anonymous network. Each successful call counts once regardless of backend reads; failures use no allowance. Earlier calls leaving the window refill it. Follow retry guidance for pacing/capacity limits and relay allowance messages as given. Website and marketplace allowances are separate.";
 
 function instructionsFor(options: McpServerOptions): string {
   if (options.marketplace) {
