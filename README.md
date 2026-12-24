@@ -48,7 +48,7 @@ On the full catalog or account connection, use the prompt menu for `find_ml_cand
 
 ## Tools
 
-Version 0.9.1 exposes 48 focused tools in both hosted and local builds (39 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
+Version 0.10.0 exposes 49 focused tools in both hosted and local builds (40 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
 
 The hosted server and local stdio build support MCP 2026-07-28 and older initialization-based clients. Existing server URLs and OAuth requirements stay the same; reconnect if your client caches the catalog. Server guidance is shorter, and `get_financial_history` defaults to five fiscal years of annual statements. Request `years` (1-15) and `periodType: "quarterly"` or `"both"` explicitly when you need more detail. Responses retain dates, currencies, coverage and growth summaries.
 
@@ -57,8 +57,10 @@ The hosted server and local stdio build support MCP 2026-07-28 and older initial
 | Find stocks and screen | `search_stocks`, `screen_stocks`, `find_stock_peers` |
 | Prices and news | `get_stock_price_history`, `get_company_news`, `get_stock_metrics` |
 | Fundamentals | `compare_stocks`, `get_financial_history`, `get_quality_moat_metrics`, `get_revenue_breakdown` |
-| Coverage and optional datasets | `get_company_data_coverage`, `get_forward_estimates`, `get_operating_kpis`, `get_earnings_call_transcript` |
-| Company risk and dependencies | `get_company_risk`, `get_company_relationships`, `compare_company_exposures`, `get_company_risk_history`, `screen_risk_board`, `get_risk_movers` |
+| Dividends, insiders and fund ownership | `get_dividend_history`, `get_insider_trades`, `get_stock_etf_holders` |
+| Look through a mix of funds and stocks | `analyze_basket` |
+| Coverage and optional datasets | `get_company_data_coverage`, `get_forward_estimates`, `get_earnings_call_transcript` |
+| Company risk and dependencies | `get_company_risk`, `get_company_relationships`, `compare_company_exposures`, `screen_risk_board` |
 | Corporate calendar | `get_corporate_calendar` |
 | ETF discovery | `search_etfs`, `screen_etfs`, `get_etf_filter_options`, `get_etf_index_group`, `get_etf_fund` |
 | ETF research | `get_etf_snapshot`, `get_etf_holdings`, `get_etf_timeseries`, `get_etf_exposures`, `get_etf_risk`, `compare_etfs`, `simulate_etf_cost` |
@@ -71,10 +73,22 @@ The hosted server and local stdio build support MCP 2026-07-28 and older initial
 The consolidated tools preserve existing defaults and fetch extra analysis only when requested:
 
 - `screen_stocks({action: "list_presets"})` lists transparent rules without running a screen. Pass a `preset` such as `profitable_value` to run it, or supply custom `rules`; do not combine preset and custom rule inputs.
+- Custom `rules` cover 61 metrics: growth, margins, ROE and ROIC, debt, valuation multiples, free-cash-flow yield, price performance, volatility and the risk score. Money amounts are compared in US dollars, and every row names its currencies.
+- `analyze_basket({holdings: [{ticker: "IWDA.L", weight: 70}, {ticker: "NVDA", weight: 30}]})` opens every fund and adds up the companies behind the mix, with sectors, countries, currencies, fees and how much could be opened. It needs no account and stores nothing.
 - `compare_etfs({tickers: [...], include: ["overlap"]})` returns pairwise shared holdings, weighted overlap, snapshot dates and partial-coverage warnings. Other comparison modules can be requested alongside overlap.
 - `get_portfolio_analytics({portfolioId, candidateTicker, includeLookThrough: true})` adds ETF/direct-holding duplicate exposure. It requires portfolio access and retains the selected `privacyMode`; ordinary analytics does not fetch holdings look-through.
 
 ### Migrating older clients
+
+Version 0.10.0 merged three tools into their closest relative. The old names are no longer listed but still answer calls, so nothing needs to change right away:
+
+| Old name | Now |
+| --- | --- |
+| `get_company_risk_history` | `get_company_risk` with `include: ["dials", "history"]` |
+| `get_risk_movers` | `screen_risk_board` with `changedWithinDays` |
+| `get_operating_kpis` | `get_revenue_breakdown`, which adds `operatingKpis` where any are stored |
+
+Tools that filter now refuse an argument they do not have and name the ones they do, instead of running without it.
 
 The four retired names remain available in the opt-in compatibility catalog at `https://mcp.bull-run.org/legacy/mcp`. OAuth clients that need a login challenge can use `https://mcp.bull-run.org/account/legacy/mcp`. Both retain the existing authentication rules. The modern endpoints omit these aliases:
 
@@ -89,7 +103,9 @@ Reconnect after changing endpoints; modern and compatibility sessions cannot be 
 
 Read the returned coverage and dates. Stored prices are daily observations, not live stock quotes. Technical indicators and price returns use stored closes; an adjusted total-return series is not implied. Weekly/monthly bars are aggregated from daily data. News reads return cached articles and, except on the research endpoint, can request a bounded background refresh; an empty result is not proof that no news exists.
 
-Consensus estimates use available revenue/EPS targets and EPS revisions; EBITDA, management guidance and revenue revisions are not supplied by this feed. Estimate reads can queue a free consensus refresh, and US transcript reads a bounded import of the latest two calls from the existing free source; the first cached response may be empty while that runs. The research endpoint (`/research/mcp`) queues nothing: its news, estimate and transcript reads return stored rows only, so every tool there is read-only. Non-US transcript coverage is not configured. Operating KPI observations remain limited to stored rows, with no broad KPI ingestion pipeline. Use `get_company_data_coverage` before relying on an optional dataset. Missing data is unknown. A risk band describes measured strain, and a model valuation gap describes relative pricing; neither is a price target or buy/sell recommendation.
+Consensus estimates use available revenue/EPS targets and EPS revisions; EBITDA, management guidance and revenue revisions are not supplied by this feed. Estimate reads can queue a free consensus refresh, and US transcript reads a bounded import of the latest two calls from the existing free source; the first cached response may be empty while that runs. The research endpoint (`/research/mcp`) queues nothing: its news, estimate and transcript reads return stored rows only, so every tool there is read-only. Non-US transcript coverage is not configured. Use `get_company_data_coverage` before relying on an optional dataset. Missing data is unknown. A risk band describes measured strain, and a model valuation gap describes relative pricing; neither is a price target or buy/sell recommendation.
+
+The Zagreb Stock Exchange is the source and owner of the end-of-day prices Bullrun reads from it, and is not liable for their completeness or accuracy, or for any damage from their use. Only signed-in accounts that accepted the [terms for these prices](https://bull-run.org/terms#zagreb-prices) get them; other answers leave them out and say so.
 
 The same UCITS fund can trade on several venues under different symbols. Resolve ISINs with `get_etf_fund` and treat those listings as one holding when evaluating overlap.
 

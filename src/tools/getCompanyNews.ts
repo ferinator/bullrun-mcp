@@ -72,6 +72,9 @@ export function registerGetCompanyNews(server: McpServer, { refresh = true }: { 
         ticker, ...(resolution.note ? { tickerResolution: resolution.note } : {}),
         identity: identityPayload(identity), status: selected.articles.length ? "available" : "no_matching_stored_articles",
         articles: selected.articles,
+        // GDELT's terms ask for a citation and a link wherever its data is used.
+        ...(selected.articles.some(row => row.newsId?.startsWith("gdelt:"))
+          ? { attribution: "Articles whose newsId starts with gdelt: were found through The GDELT Project, https://www.gdeltproject.org/" } : {}),
         coverage: { sourceArticleLimit: NEWS_SOURCE_LIMIT, requestedLimit: limit, since: cutoff,
           loadedRows: Math.min(raw.length, NEWS_SOURCE_LIMIT), usableLoadedArticles: selected.loadedUsableArticles,
           matchingLoadedArticles: selected.matchingArticles, returnedArticles: selected.articles.length,

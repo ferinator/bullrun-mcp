@@ -4,7 +4,8 @@ import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { errorText, identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
 import { toolResult } from "./etfData.js";
-import { aggregateDailyPrices, closePerformance, emaSeries, macdSeries, normalizeDailyPrices, roundPriceMetric, rsiSeries, smaSeries, validCalendarDate } from "./stockPriceHistoryData.js";
+import { aggregateDailyPrices, closePerformance, emaSeries, macdSeries, normalizeDailyPrices, priceAttribution, roundPriceMetric, rsiSeries, smaSeries, validCalendarDate } from "./stockPriceHistoryData.js";
+import { dividendWarning, readPriceDividends } from "./priceDividends.js";
 
 // A factory, not a shared instance: a reused zod schema is emitted as a $ref, which the Claude
 // directory reads as a parameter with no type.
@@ -19,6 +20,8 @@ const inputSchema = {
   movingAveragePeriod: z.number().int().min(2).max(250).default(20).describe("Observation count for SMA and EMA, in the selected interval."),
   rsiPeriod: z.number().int().min(2).max(100).default(14).describe("Number of close-to-close changes for Wilder RSI. MACD uses fixed EMA periods 12/26 and signal 9."),
 };
+
+const closePoint = (row: { tradeDate: string; closePrice: number } | undefined) => row ? { date: row.tradeDate, close: row.closePrice } : null;
 
 export function registerGetStockPriceHistory(server: McpServer): void {
   server.registerTool("get_stock_price_history", {
@@ -37,20 +40,28 @@ export function registerGetStockPriceHistory(server: McpServer): void {
       if (!resolution.ticker) return { content: [{ type: "text", text: tickerNotFoundText(args.ticker, resolution) }] };
       const ticker = resolution.ticker.toUpperCase();
       const identity = resolution.stock;
-      const raw = await bullrunGet<unknown>(`/api/prices/${encodeURIComponent(ticker)}`, { limit: args.limit }, 8_000);
+      const [raw, dividends] = await Promise.all([
+        bullrunGet<unknown>(`/api/prices/${encodeURIComponent(ticker)}`, { limit: args.limit }, 8_000),
+        readPriceDividends(ticker),
+      ]);
       if (!Array.isArray(raw)) throw new Error("Invalid price response");
       const normalized = normalizeDailyPrices(raw.slice(0, args.limit), ticker);
       const selected = normalized.prices.filter(row => (!args.startDate || row.tradeDate >= args.startDate) && (!args.endDate || row.tradeDate <= args.endDate));
       const bars = aggregateDailyPrices(selected, args.interval);
       const closes = bars.map(bar => bar.close);
-      const performance = closePerformance(bars);
+      // Measured on the selected daily sessions, so weekly and monthly figures equal the daily ones.
+      const performance = closePerformance(bars, selected);
       const requestedIndicators = [...new Set(args.indicators)];
       const sma = requestedIndicators.includes("sma") ? smaSeries(closes, args.movingAveragePeriod) : null;
       const ema = requestedIndicators.includes("ema") ? emaSeries(closes, args.movingAveragePeriod) : null;
       const rsi = requestedIndicators.includes("rsi") ? rsiSeries(closes, args.rsiPeriod) : null;
       const macd = requestedIndicators.includes("macd") ? macdSeries(closes) : null;
       const rounded = (value: number | null) => value == null ? null : roundPriceMetric(value);
+      const attribution = priceAttribution(selected);
       const warnings = ["Stored daily prices have unknown split/dividend adjustment. Price returns and drawdown are not verified total returns; currency is not converted."];
+      if (attribution.priceDelayNotice) warnings.unshift(attribution.priceDelayNotice);
+      const included = dividendWarning(dividends, closePoint(selected[0]), closePoint(selected.at(-1)), identity?.currency);
+      if (included) warnings.push(included);
       if (!identity) warnings.push("Exact stock identity is unavailable; any returned prices match only the requested ticker. Resolve the listing before relying on its currency or identity.");
       if (!bars.length) warnings.push("No usable stored price bars match this bounded source window and date filter; this does not prove that older history is absent.");
       if (normalized.omittedRows) warnings.push(`${normalized.omittedRows} rows with invalid dates, mismatched ticker or non-positive/missing closes were omitted; gaps are not filled.`);
@@ -62,6 +73,7 @@ export function registerGetStockPriceHistory(server: McpServer): void {
       for (const name of requestedIndicators) if (bars.length < required[name]) warnings.push(`${name.toUpperCase()} requires ${required[name]} selected interval observations for a fully warmed value; only ${bars.length} are available.`);
       return toolResult({
         ticker, ...(resolution.note ? { tickerResolution: resolution.note } : {}),
+        ...attribution,
         identity: identityPayload(identity), interval: args.interval, requestedIndicators,
         bars: bars.map((bar, index) => ({ ...bar, ...performance.observations[index],
           ...(sma ? { sma: rounded(sma[index]) } : {}), ...(ema ? { ema: rounded(ema[index]) } : {}),
@@ -77,7 +89,7 @@ export function registerGetStockPriceHistory(server: McpServer): void {
           completeSessionCoverage: "unknown", retrievedAt: new Date().toISOString(), sourceFetchedAt: null },
         methodology: { ordering: "Ascending by period, with actual first/last source trade dates. Weekly periods are identified by Monday; monthly by YYYY-MM.",
           aggregation: "Open is the first source open, close the last source close. High/low/volume are null unless every selected daily row has that field. Volume is summed; no missing days or prices are interpolated.",
-          returns: "Consecutive selected-bar closes; first period return is null. Cumulative return and drawdown start at the first selected close. Maximum drawdown uses selected-interval closing peaks, not intraday highs or omitted daily closes. One bar is insufficient for summary return/drawdown.",
+          returns: "Period return compares consecutive selected-bar closes; the first bar's is null. Returns and drawdown are measured on the selected daily closes whatever the interval: startClose is the first selected session's close (a weekly or monthly bar closes on its last session), and drawdown runs against the highest daily close so far, closes inside a bucket included. So priceReturnPct, maximumDrawdownPct and each bar's cumulativePriceReturnPct and drawdownPct equal the daily interval's on the same dates; the deepest drawdown can fall inside a bucket, below every bar's drawdownPct. Intraday highs and lows are not used. One selected session is insufficient for summary return/drawdown.",
           indicators: "Computed after date filtering/aggregation on selected closes only; no hidden earlier warm-up. SMA arithmetic mean; EMA seeds with period-length SMA, alpha=2/(period+1). RSI uses Wilder smoothing, initial mean of period gains/losses; flat=50, no losses=100, no gains=0. MACD=EMA12-EMA26 (first value at observation26), signal=EMA9 of MACD (first at34); histogram=MACD-signal. Values rounded to 8 decimals only after computation.",
           movingAveragePeriod: args.movingAveragePeriod, rsiPeriod: args.rsiPeriod, macdPeriods: { fast: 12, slow: 26, signal: 9 },
           priceAdjustment: "unknown", totalReturnVerified: false, quoteCurrency: identity?.currency ?? null,

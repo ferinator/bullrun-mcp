@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { etfScreenParams, stockScreenParams } from "./screenLinks.js";
 
 export interface PlatformLink {
   label: string;
@@ -27,7 +28,27 @@ export function platformLink(toolName: string, path: string, label: string, desc
   url.searchParams.set("utm_medium", "assistant");
   url.searchParams.set("utm_campaign", toolName.startsWith("create_") ? "portfolio" : "research");
   url.searchParams.set("utm_content", toolName);
+  // ':' and ',' need no escaping in a query string; left readable they keep the address short.
+  url.search = url.search.replace(/%3A/gi, ":").replace(/%2C/gi, ",");
   return { label, url: url.toString(), description };
+}
+
+const CHART_RANGES: [string, number, string][] = [
+  ["1m", 30, "last month"], ["3m", 90, "last 3 months"], ["6m", 182, "last 6 months"], ["1y", 365, "last year"], ["5y", 1826, "last 5 years"],
+];
+
+/** The chart period on the site that shows the returned bars: the chart always ends at the
+ * latest session, so a window that ends earlier has none. */
+export function chartRange(bars: Payload[], now = Date.now()): { range: string; words: string } | null {
+  const day = (row: Payload | undefined, ...fields: string[]) => Date.parse(fields.map(field => text(row?.[field])).find(Boolean) ?? "");
+  const first = day(bars[0], "startDate", "date", "period"), last = day(bars[bars.length - 1], "endDate", "date", "period");
+  const days = (last - first) / 86_400_000;
+  if (!(days > 0) || (now - last) / 86_400_000 > 14) return null;
+  const from = new Date(first), to = new Date(last);
+  if (from.getUTCMonth() === 0 && from.getUTCDate() <= 5 && from.getUTCFullYear() === to.getUTCFullYear()) return { range: "ytd", words: "year to date" };
+  // A few days of slack: "one year" of sessions rarely starts on the same calendar day.
+  const match = CHART_RANGES.find(([, length]) => days <= length * 1.04 + 6);
+  return match ? { range: match[0], words: match[2] } : { range: "max", words: "full stored history" };
 }
 
 function countrySlug(name: string): string {
@@ -37,6 +58,7 @@ function countrySlug(name: string): string {
 const STOCK_TOOLS = new Set([
   "get_stock_metrics", "get_financial_history", "get_quality_moat_metrics", "get_forward_estimates",
   "get_operating_kpis", "get_revenue_breakdown", "get_earnings_call_transcript", "get_company_risk", "get_company_relationships",
+  "get_dividend_history", "get_insider_trades", "get_stock_etf_holders",
 ]);
 const ETF_TOOLS = new Set(["get_etf_snapshot", "get_etf_holdings", "get_etf_timeseries", "get_etf_exposures", "get_etf_risk", "simulate_etf_cost"]);
 const LINKED_TOOLS = new Set([
@@ -47,8 +69,22 @@ const LINKED_TOOLS = new Set([
   "get_global_markets_overview", "get_country_macro", "get_macro_indicators", "get_macro_history", "get_valuation_model", "screen_valuation_model",
   "save_research_shortlist", "list_research_shortlist", "list_portfolios", "get_portfolio_context", "get_portfolio_analytics", "create_portfolio_draft", "create_position_draft", "create_portfolio_from_positions",
 ]);
-/** Stock pages offer a one-click Research Shortlist save; guests sign in first. Describes the page, never asks. */
-const SAVE_STOCK = "The page can save the stock to a Research Shortlist.";
+/** The part of the page that holds what the tool returned. */
+const STOCK_SECTION: Record<string, string> = {
+  get_company_relationships: "#network", get_company_risk: "#dials", get_financial_history: "#financial-statements",
+  get_forward_estimates: "#expectations", get_quality_moat_metrics: "#financial-quality",
+};
+/** Tools whose figures are on the company analysis page, not on the stock page. */
+const ANALYSIS_LINK: Record<string, { label: (ticker: string) => string; description: string }> = {
+  get_company_relationships: { label: t => `Explore ${t}'s interactive company network`, description: "Follow suppliers, customers and competitors with their evidence and measured dependence." },
+  get_company_risk: { label: t => `Explore ${t}'s risk dials and evidence`, description: "See each risk dial with the filings and figures behind it." },
+  get_forward_estimates: { label: t => `See ${t}'s estimates and how they changed`, description: "Opens the consensus ranges with their revisions, next to margins, balance sheet and risks." },
+  get_quality_moat_metrics: { label: t => `See ${t}'s margins, cash and balance sheet checks`, description: "Opens the financial-quality section, next to estimates and risks. It uses its own set of ratios." },
+};
+/** Stock and fund pages have a Follow button that works for guests. Describes the page, never asks. */
+const FOLLOW_STOCK = "The stock can be followed there without an account.";
+const FOLLOW_FUND = "The fund can be followed there without an account.";
+const ETF_SEARCH_SORT: Record<string, string> = { ticker: "ticker", name: "name", aum: "totalAssets", expense_ratio: "expenseRatioPct", yield: "yieldTtmPct" };
 const RISK_SORT: Record<string, string> = { market_cap: "marketCap", score_desc: "score", score_asc: "score-asc", worsened: "move", improved: "improved", coverage: "coverage", name: "name" };
 const MACRO_PATH: Record<string, string> = {
   gdp_growth: "gdp-growth", inflation: "inflation", government_debt: "government-debt", unemployment: "unemployment",
@@ -65,17 +101,25 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
 
   if (toolName === "search_stocks") {
     const ticker = text(payload.resolvedTicker);
-    return ticker ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Opens the uniquely resolved listing. ${SAVE_STOCK} Ambiguous or suggested candidates are not automatically selected.`) : null;
+    return ticker ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Opens the uniquely resolved listing. ${FOLLOW_STOCK} Ambiguous or suggested candidates are not automatically selected.`) : null;
   }
-  if (toolName === "get_stock_price_history" || toolName === "get_company_news") {
+  if (toolName === "get_stock_price_history") {
     const ticker = tickerOf(payload, args);
-    const hasData = rows(payload[toolName === "get_stock_price_history" ? "bars" : "articles"]).length > 0;
-    return ticker && hasData ? link(`/stocks/${encodeURIComponent(ticker)}`, toolName === "get_company_news" ? `Read ${ticker}'s latest company news` : `Explore ${ticker}'s interactive price chart`,
-      toolName === "get_company_news" ? "Review the company's current news and supporting data. The MCP publication cutoff and article limit are not applied to this page." : "Review the company's charts and supporting data. The MCP date window, aggregation and technical-indicator settings are not applied to this page.") : null;
+    const bars = rows(payload.bars);
+    if (!ticker || !bars.length) return null;
+    const shown = chartRange(bars);
+    return link(`/stocks/${encodeURIComponent(ticker)}#price-valuation`, `Explore ${ticker}'s interactive price chart`,
+      `${shown ? `Opens the daily chart on the ${shown.words}, with volume and the P/E ratio.` : "Opens the daily price chart with volume and the P/E ratio. The MCP date window is not applied to this page."} ${FOLLOW_STOCK}`,
+      shown ? new URLSearchParams({ range: shown.range }) : undefined);
+  }
+  if (toolName === "get_company_news") {
+    const ticker = tickerOf(payload, args);
+    return ticker && rows(payload.articles).length ? link(`/stocks/${encodeURIComponent(ticker)}#news`, `Read ${ticker}'s latest company news`,
+      `Review the company's current news and supporting data. ${FOLLOW_STOCK} The MCP publication cutoff and article limit are not applied to this page.`) : null;
   }
   if (toolName === "find_stock_peers") {
     const ticker = tickerOf(payload, args);
-    return ticker && rows(payload.peers).length ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Opens the subject company. ${SAVE_STOCK} The app does not reproduce this automatic peer selection or its comparison settings.`) : null;
+    return ticker && rows(payload.peers).length ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Opens the subject company. ${FOLLOW_STOCK} The app does not reproduce this automatic peer selection or its comparison settings.`) : null;
   }
 
   if (toolName === "get_corporate_calendar") {
@@ -90,7 +134,7 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
   }
   if (toolName === "get_company_data_coverage") {
     const ticker = tickerOf(payload, args);
-    return ticker && rows(payload.datasets).length ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Review supporting company data and charts. ${SAVE_STOCK} The app does not reproduce this dataset-availability manifest.`) : null;
+    return ticker && rows(payload.datasets).length ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Review supporting company data and charts. ${FOLLOW_STOCK} The app does not reproduce this dataset-availability manifest.`) : null;
   }
   if (toolName === "compare_company_exposures") {
     const company = rows(payload.companies).find(row => Object.keys(record(row.subject)).length > 0);
@@ -105,22 +149,38 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
       || ["annual", "quarterly", "history", "estimates", "kpis", "breakdown", "chunks"].some(key => rows(payload[key]).length > 0)
       || (toolName === "get_company_risk" && Object.keys(record(payload.modules)).length > 0);
     if (!ticker || !hasData) return null;
-    const analysis = toolName === "get_company_risk" || toolName === "get_company_relationships";
-    return link(`/stocks/${encodeURIComponent(ticker)}${analysis ? "/analysis" : ""}${toolName === "get_company_relationships" ? "#network" : toolName === "get_company_risk" ? "#dials" : ""}`,
-      toolName === "get_company_relationships" ? `Explore ${ticker}'s interactive company network` : analysis ? `Explore ${ticker}'s risk dials and evidence` : `Explore ${ticker}'s charts and financials`,
-      toolName === "get_company_relationships" ? `Follow suppliers, customers and competitors with their evidence and measured dependence. ${SAVE_STOCK}`
-        : analysis ? `See each risk dial with the filings and figures behind it. ${SAVE_STOCK}` : `Opens the company's charts and supporting data. ${SAVE_STOCK}`);
+    const analysis = ANALYSIS_LINK[toolName];
+    return link(`/stocks/${encodeURIComponent(ticker)}${analysis ? "/analysis" : ""}${STOCK_SECTION[toolName] ?? ""}`,
+      analysis ? analysis.label(ticker) : `Explore ${ticker}'s charts and financials`,
+      `${analysis ? analysis.description : "Opens the company's charts and supporting data."} ${FOLLOW_STOCK}`);
   }
   if (toolName === "screen_stocks" && payload.action !== "list_presets" || toolName === "screen_stock_presets" && payload.action === "run") {
     const query = record(payload.query);
+    // Carry only the normalized screen criteria. Evidence stays on the server.
+    const segment = query.theme === "defense" ? {
+      theme: query.theme, roles: query.roles, verification: query.verification,
+      buyerCountry: query.buyerCountry, evidenceFrom: query.evidenceFrom, evidenceTo: query.evidenceTo,
+      includeHistorical: query.includeHistorical, limit: query.limit,
+    } : undefined;
     const filter = {
       version: 1, rules: query.rules ?? [], lookbackMode: query.lookbackMode ?? "annual", lookback: query.lookback ?? 3,
       sector: query.sector ?? "", industry: query.industry ?? "", country: query.country ?? "", countries: query.countries ?? [],
-      includeSecondary: args.includeSecondary ?? false,
+      includeSecondary: segment ? false : args.includeSecondary ?? false, segment,
     };
-    const sort = text(query.sortBy) || "marketCap";
-    return link("/screener", "Open and save this stock screen", "Opens the same rules, reporting window, listing filters and sort in the interactive screener, where the screen can be adjusted and saved to a free account. The app displays its own result page size.",
-      new URLSearchParams({ filter: JSON.stringify(filter), sortBy: sort === "revenueGrowth" ? "revenueGrowthPct" : sort, order: text(query.order) || "desc", includeInactive: String(args.includeInactive ?? false) }));
+    const sortBy = text(query.sortBy) || "marketCap";
+    const sort = sortBy === "revenueGrowth" ? "revenueGrowthPct" : sortBy;
+    const order = text(query.order) || "desc";
+    const includeInactive = !segment && args.includeInactive === true;
+    const countries = filter.countries as string[];
+    const short = segment ? null : stockScreenParams({
+      rules: rows(filter.rules), lookbackMode: text(filter.lookbackMode), lookback: Number(filter.lookback),
+      sector: text(filter.sector), industry: text(filter.industry), includeSecondary: filter.includeSecondary === true, includeInactive,
+      countries: countries.length ? countries : text(filter.country) ? [text(filter.country)] : [], sortBy: sort, order,
+    });
+    return link("/screener", "Open and save this stock screen", segment
+      ? "Opens the same defense filters, evidence period, ranking and result limit in the stock screener."
+      : "Opens the same rules, reporting window, listing filters and sort in the interactive screener, where the screen can be adjusted and saved to a free account. The app displays its own result page size and compares money amounts without converting currencies, so a screen across countries can list other companies.",
+      short ?? new URLSearchParams({ filter: JSON.stringify(filter), sortBy: sort, order, includeInactive: String(includeInactive) }));
   }
   if (toolName === "screen_risk_board") {
     const filters = record(payload.filters);
@@ -142,11 +202,29 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
     const hasData = payload.found === true || count(payload.totalRowsAvailable) > 0 || count(coverage.priceRows) > 0
       || count(coverage.storedHoldingRows) > 0 || rows(record(payload.exposures).asset).length > 0
       || count(record(payload.metadata).sourceDailyBars) > 0 || record(payload.assumptions).storedExpenseRatioPct != null || text(record(payload.assumptions).currency) !== "";
-    return ticker && hasData ? link(`/etfs/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s holdings and price chart`, "Review this listing's profile, prices and holdings. Tool-specific analytical assumptions are not applied to the page.") : null;
+    if (!ticker || !hasData) return null;
+    const path = `/etfs/${encodeURIComponent(ticker)}`;
+    if (toolName === "get_etf_timeseries") {
+      const shown = chartRange(rows(record(payload.series).price));
+      return link(path, `Explore ${ticker}'s interactive price chart`,
+        `${shown ? `Opens the fund with its daily chart on the ${shown.words}.` : "Opens the fund with its daily price chart. The MCP date window is not applied to this page."} ${FOLLOW_FUND}`,
+        shown ? new URLSearchParams({ range: shown.range }) : undefined);
+    }
+    if (toolName === "get_etf_holdings" && rows(payload.holdings ?? payload.results).length) return link(`${path}#etf-holdings`, `See ${ticker}'s holdings by weight`,
+      `Opens the stored holdings list with the fund's fee, prices and exposures on the same page. ${FOLLOW_FUND}`);
+    return link(path, `Explore ${ticker}'s holdings and price chart`, `Review this listing's profile, prices and holdings. ${FOLLOW_FUND} Tool-specific analytical assumptions are not applied to the page.`);
   }
   if (toolName === "get_etf_fund") {
     const isin = text(record(payload.fund).fundIsin);
     return isin ? link(`/etfs/isin/${encodeURIComponent(isin)}`, "Compare this fund's trading venues", "Compare the available listings of the same fund and review its profile.") : null;
+  }
+  const venue = text(record(record(payload.coverage).venueFilter).exchange);
+  if (toolName === "get_etf_index_group" && venue && rows(payload.funds).length) {
+    // The index page covers every exchange, so a list for one exchange opens in the screener.
+    const params = etfScreenParams({ sortBy: "expenseRatioPct", order: "asc", rules: [], filters: {
+      indexKey: payload.indexKey, exchange: venue, currency: record(record(payload.coverage).venueFilter).currency, distributionPolicy: args.distributionPolicy,
+    } });
+    if (params) return link("/screener", "See these index funds sorted by fee", "Runs the same index, exchange, currency and distribution filters. Funds that are not UCITS appear too if the exchange lists them.", params);
   }
   if (toolName === "get_etf_index_group" && text(payload.indexKey)) return link(`/etfs/index/${encodeURIComponent(text(payload.indexKey))}`, "Compare UCITS funds tracking this index", "Opens the app's UCITS index comparison. Tool-specific scope and distribution-policy filters are not carried over.");
   if (["compare_stocks", "compare_etfs", "analyze_etf_overlap", "get_valuation_model"].includes(toolName)) {
@@ -172,9 +250,36 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
     }
     filters.includeSecondary = query.includeSecondary === true;
     const rules = rows(query.rules).map(rule => ({ metric: rule.metric, operator: rule.operator ?? ">=", value: rule.value ?? "", valueMax: rule.valueMax ?? "", unit: rule.unit ?? "", groupId: rule.groupId ?? 1 }));
-    const params = new URLSearchParams({ universe: "etfs", etfScreen: JSON.stringify({ version: 1, filters, rules, sortBy: text(query.sortBy) || "totalAssets", order: text(query.order) || "desc" }) });
+    const sortBy = text(query.sortBy) || "totalAssets";
+    const order = text(query.order) || "desc";
+    const params = etfScreenParams({ filters, rules, sortBy, order })
+      ?? new URLSearchParams({ universe: "etfs", etfScreen: JSON.stringify({ version: 1, filters, rules, sortBy, order }) });
     if (rules.length > 60 || params.toString().length > 16000) return link("/screener?universe=etfs", "Browse the ETF screener", "This screen is too large to carry in a link. The page opens without the MCP filters or sort; enter them again before running it.");
-    return link("/screener", "Open this ETF screen and adjust its filters", `Loads the same fund filters, AND/OR rules, listing scope and sort for review before running. ${filters.includeSecondary ? "Each matching trading venue remains a separate listing." : "Results show one fund per ISIN, represented by its most liquid matching listing."} The app uses its own page size.`, params);
+    return link("/screener", "See the full results of this ETF screen", `Runs the same fund filters, AND/OR rules, listing scope and sort, ready to adjust. ${filters.includeSecondary ? "Each matching trading venue remains a separate listing." : "Results show one fund per ISIN, represented by its most liquid matching listing."} The app uses its own page size.`, params);
+  }
+  if (toolName === "search_etfs") {
+    const found = rows(payload.results);
+    const coverage = record(payload.coverage);
+    const funds = new Set(found.map(row => text(row.fundIsin) || text(row.isin) || text(row.ticker)));
+    // One fund, and the search did not stop at its limit: open that fund instead of a list.
+    if (funds.size === 1 && count(coverage.scannedCandidates) < count(coverage.scanLimit)) {
+      const ticker = text(found[0].ticker);
+      const isin = text(found[0].fundIsin);
+      if (found.length === 1 && ticker) return link(`/etfs/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s holdings and price chart`, "Review the fund's profile, prices and holdings.");
+      if (isin) return link(`/etfs/isin/${encodeURIComponent(isin)}`, "Compare this fund's trading venues", "Compare the available listings of the same fund and review its profile.");
+    }
+    const query = record(payload.query);
+    const filters: Payload = {};
+    for (const key of ["search", "region", "domicile", "exchange", "currency", "indexKey", "distributionPolicy"]) if (text(query[key])) filters[key] = query[key];
+    const limits = [["totalAssets", ">=", query.minAum], ["expenseRatioPct", "<=", query.maxExpenseRatioPct], ["yieldTtmPct", ">=", query.minYieldTtmPct]];
+    const rules = limits.filter(([, , value]) => value != null).map(([metric, operator, value]) => ({ metric, operator, value }));
+    // The screener has no equivalent of the search's category, focus and inactive-listing filters.
+    const representable = !text(query.category) && !text(query.focus) && args.includeInactive !== true;
+    if (found.length && representable && (Object.keys(filters).length || rules.length)) {
+      if (args.includeSecondary === true) filters.includeSecondary = true;
+      const params = etfScreenParams({ filters, rules, sortBy: ETF_SEARCH_SORT[text(query.sortBy)] ?? "", order: text(query.sortDirection) });
+      if (params) return link("/screener", "See every fund that matches this search", "Runs the same search and filters over every stored fund, with fees, size and returns side by side. It can list more funds than this result.", params);
+    }
   }
   if (["search_etfs", "screen_etfs", "query_etfs", "get_etf_filter_options", "get_etf_index_group"].includes(toolName)) return link("/screener?universe=etfs", "Browse the ETF screener", "Browse funds and adjust filters in the app. This link opens the ETF screener without applying the MCP search filters or sort.");
 

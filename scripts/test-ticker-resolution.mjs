@@ -92,7 +92,7 @@ test("an unpadded Hong Kong code is padded", async () => {
   assert.equal((await resolveStockTicker("700.HK")).ticker, "0700.HK");
 });
 
-test("a Yahoo suffix on a bare-stored listing resolves only when the venue agrees", async () => {
+test("a market suffix on a bare-stored listing resolves only when the venue agrees", async () => {
   assert.equal((await resolveStockTicker("7203.T")).ticker, "7203");
   assert.equal((await resolveStockTicker("BMW.DE")).ticker, "BMW");
   // ABC is a NASDAQ line: ABC.L must not become it.
@@ -254,7 +254,7 @@ test("compare_company_exposures looks up only a ticker without a graph", async (
   assert.deepEqual(requests.filter((url) => url.pathname.includes("7203")).map((url) => url.pathname), ["/api/stocks/7203/relationships"]);
 });
 
-test("get_corporate_calendar searches a Yahoo symbol under the stored ticker", async () => {
+test("get_corporate_calendar searches a suffixed symbol under the stored ticker", async () => {
   reset();
   const { data } = await call("get_corporate_calendar", { q: "7203.T", include: ["earnings"] });
   assert.equal(requests.find((url) => url.pathname === "/api/calendar/earnings").searchParams.get("q"), "7203");

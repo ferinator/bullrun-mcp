@@ -16,16 +16,20 @@ let active = 0;
 let maxActive = 0;
 
 const earnings = { ticker: "AAA", company: "Company A", currency: "GBX", eventDate: "2026-10-22", timeHint: "bmo",
-  epsEstimate: 1.25, revenueEstimate: 2_000_000, marketCapUsd: 50_000_001, source: "yfinance", fetchedAt: "2026-10-17T03:04:05Z" };
+  epsEstimate: 1.25, revenueEstimate: 2_000_000, marketCapUsd: 50_000_001, source: "SEC EDGAR", fetchedAt: "2026-10-17T03:04:05Z" };
 const exDividend = { ticker: "BBB", company: "Company B", currency: "EUR", exDate: "2026-10-23", payDate: "2026-11-07",
   amount: 0.5, marketCapUsd: 80_000_000, source: "provider", fetchedAt: "2026-10-16T03:04:05Z" };
 const listing = { ticker: "CCC", company: "Company C", currency: "JPY", exchange: "TYO", ipoDate: "2026-09-01", marketCapUsd: null };
+// A date known to a window, estimated from past filing dates (WP-05), with its filing link.
+const windowed = { ...earnings, eventDate: "2026-10-22", eventDateEnd: "2026-10-24", datePrecision: "range",
+  reportLabel: "Q3 2026 results, estimated from past filing dates", sourceUrl: "https://www.sec.gov/Archives/edgar/data/1/0001-26-000001-index.htm" };
 
 function responseFor(url) {
   if (mode === "all-failed") return { status: 503, body: { error: "sensitive upstream detail: internal-host/token" } };
   if (mode === "empty") return { body: [] };
   if (mode === "partial" && url.pathname.endsWith("/earnings")) return { status: 503, body: { error: "sensitive upstream detail: internal-host/token" } };
   if (mode === "invalid" && url.pathname.endsWith("/earnings")) return { body: { secret: "sensitive upstream detail: internal-host/token" } };
+  if (mode === "windowed" && url.pathname.endsWith("/earnings")) return { body: [windowed, { ...earnings, ticker: "AAB", datePrecision: "month", eventDate: "2027-02-01", eventDateEnd: "2027-02-28", reportLabel: "Key Figures 2026; exact date to be confirmed", source: "issuer" }, { ...earnings, ticker: "AAC", datePrecision: "nonsense", eventDateEnd: "2026-10-30" }] };
   const row = url.pathname.endsWith("/earnings") ? earnings : url.pathname.endsWith("/ex-dividend") ? exDividend : listing;
   if (mode === "huge") return { body: Array.from({ length: 100 }, (_, index) => ({ ...row, ticker: `T${index}`,
     company: 'A"\\'.repeat(200), currency: "GBX", source: 'P"\\'.repeat(100), fetchedAt: "2026-10-17T03:04:05.000000000+00:00" })) };
@@ -106,7 +110,7 @@ test("SDK defaults serialize all three event kinds, currencies, dates and source
     assert.equal(e.events[0].revenueEstimate, 2_000_000);
     assert.equal(e.events[0].quoteCurrency, "GBX", "native minor-unit quote currency must not be converted");
     assert.equal(e.events[0].estimateCurrency, null, "listing currency does not identify earnings-estimate currency");
-    assert.equal(e.events[0].source, "yfinance");
+    assert.equal(e.events[0].source, "SEC EDGAR");
     assert.equal(e.events[0].sourceFetchedAt, earnings.fetchedAt);
     assert.equal(d.events[0].kind, "ex_dividend");
     assert.equal(d.events[0].eventDate, exDividend.exDate);
@@ -262,4 +266,37 @@ test("market-data scope is required before any backend requests", async () => {
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /read:market/);
   assert.equal(requests.length, 0);
+});
+
+test("earnings dates carry their precision, window, label, estimate flag and filing link", async () => {
+  reset();
+  await withClient(async client => {
+    const plain = await client.callTool({ name: "get_corporate_calendar", arguments: { include: ["earnings"] } });
+    const [event] = plain.structuredContent.calendars[0].events;
+    assert.equal(event.datePrecision, "day");
+    assert.equal(event.eventDateEnd, null);
+    assert.equal(event.reportLabel, null);
+    assert.equal(event.estimated, false);
+    assert.equal(event.sourceUrl, null);
+  });
+  reset("windowed");
+  await withClient(async client => {
+    const result = await client.callTool({ name: "get_corporate_calendar", arguments: { include: ["earnings"] } });
+    assert.equal(result.isError, undefined);
+    const [range, month, odd] = result.structuredContent.calendars[0].events;
+    assert.equal(range.datePrecision, "range");
+    assert.equal(range.eventDate, "2026-10-22");
+    assert.equal(range.eventDateEnd, "2026-10-24");
+    assert.equal(range.reportLabel, windowed.reportLabel);
+    assert.equal(range.estimated, true, "a label saying the date is estimated marks the event");
+    assert.equal(range.sourceUrl, windowed.sourceUrl);
+    assert.equal(month.datePrecision, "month");
+    assert.equal(month.eventDateEnd, "2027-02-28");
+    assert.equal(month.estimated, false, "an issuer's month is unconfirmed, not an estimate of ours");
+    assert.equal(month.source, "issuer");
+    assert.equal(odd.datePrecision, "day", "an unknown precision reads as a day");
+    assert.equal(odd.eventDateEnd, null, "a day carries no window end");
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+    assert.ok(/datePrecision/.test(result.structuredContent.methodology.earningsDates));
+  });
 });

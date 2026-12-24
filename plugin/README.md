@@ -33,7 +33,7 @@ Claude loads the matching skill from your request. In Claude Code you can also r
 
 ## Connection
 
-The plugin declares one remote MCP server, `https://mcp.bull-run.org/research/mcp`. It serves Bullrun's 39 read-only research tools and needs no account, API key or sign-in. Free use includes 500 successful tool calls per rolling 24 hours, shared across official Bullrun connections by anonymous network. Each successful call counts once regardless of internal data reads; failed calls use no allowance. Temporary capacity limits and tool pacing may ask you to wait; follow the reply's retry guidance. This plugin has no portfolio, shortlist or other account tools, and it never writes anything. For an allowance of your own, connect your account separately using the [setup guide](https://bull-run.org/mcp#mcp-connect).
+The plugin declares one remote MCP server, `https://mcp.bull-run.org/research/mcp`. It serves Bullrun's 40 read-only research tools and needs no account, API key or sign-in. Free use includes 500 successful tool calls per rolling 24 hours, shared across official Bullrun connections by anonymous network. Each successful call counts once regardless of internal data reads; failed calls use no allowance. Temporary capacity limits and tool pacing may ask you to wait; follow the reply's retry guidance. This plugin has no portfolio, shortlist or other account tools, and it never writes anything. For an allowance of your own, connect your account separately using the [setup guide](https://bull-run.org/mcp#mcp-connect).
 
 ## Data and privacy
 

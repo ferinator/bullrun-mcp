@@ -39,7 +39,7 @@ export function registerAnalyzeEtfOverlap(server: McpServer): void {
         const bundles = await Promise.all(tickers.map(async (ticker) => {
           const enc = encodeURIComponent(ticker);
           const [holdings, profile] = await Promise.all([
-            settle(bullrunGet<EtfHolding[]>(`/api/etfs/${enc}/holdings`)),
+            settle(bullrunGet<EtfHolding[]>(`/api/etfs/${enc}/holdings`, { limit: 25000 })),
             safe(bullrunGet<EtfProfile>(`/api/etfs/${enc}/profile`)),
           ]);
           return { ticker, holdings: holdings.data ?? [], profile, holdingsFailure: holdings.failure };

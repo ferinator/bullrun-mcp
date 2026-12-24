@@ -14,7 +14,7 @@ let requests = [];
 const callbacks = new Map();
 
 const stock = (ticker, company, extra = {}) => ({ ticker, company, exchange: "NASDAQ", currency: "USD", country: "United States",
-  sector: "Technology", industry: "Software", quoteType: "EQUITY", primaryTicker: null, isin: null,
+  sector: "Technology", industry: "Software - Application", quoteType: "EQUITY", primaryTicker: null, isin: null,
   lifecycleStatus: "ACTIVE", ...extra });
 const SUBJECT = stock("ACME", "Acme Inc", { isin: "US0378331005", lei: "ACME-LEI", cik: "123" });
 
@@ -26,16 +26,29 @@ function reply(url) {
     : SUBJECT };
   if (url.pathname === "/api/stocks") {
     if (url.searchParams.has("industry") || url.searchParams.has("sector")) {
-      const peers = [SUBJECT, stock("ACME-B", "Acme Inc Class B", { isin: "different-share-class" }),
-        stock("ACME-SW", "Acme Swiss", { primaryTicker: "ACME" }),
-        stock("OTHER-ACME", "Other name", { lei: "ACME-LEI" }),
-        stock("ZETA", "Zeta Corp", { marketCap: 500, peRatio: 15, revenueGrowthPct: 20 }),
-        stock("ZETA-B", "Zeta Corporation Class B", { isin: "another-share-class" }),
-        stock("BETA", "Beta Inc", { country: "Canada", currency: "CAD" }),
-        stock("ALPHA", "Alpha AG", { marketCap: 1000 }),
-        stock("RENAMED", "Old peer", { lifecycleStatus: "RENAMED", succeededBy: "NEW" }),
-        stock("FUND", "Software fund", { quoteType: "ETF" }),
-        stock("BADCLASS", "Bad classification", { industry: "Banks", sector: "Financial Services" })];
+      // GET /api/stocks?closestTo= returns rows closest first, so each list is in the API's order.
+      const german = { exchange: "XETRA", currency: "EUR", country: "Germany" };
+      const peers = mode === "issuer-lines" ? [
+        stock("VOW3", "Volkswagen AG", { ...german, marketCap: 33.6e9 }),
+        stock("VOW", "Volkswagen AG", { ...german, marketCap: 33.1e9 }),
+        stock("VOWB", "VOLKSWAGEN AG VZ ADR1/10", { ...german, exchange: "F", marketCap: 32.6e9 }),
+        stock("MBG.DE", "Mercedes-Benz Group AG", { ...german, marketCap: 37.1e9 }),
+        stock("HMC", "Honda Motor", { exchange: "NYSE", country: "Japan", marketCap: 42.3e9 }),
+        stock("HDM", "Honda Motor Co Ltd", { exchange: "F", currency: "EUR", country: "Japan", marketCap: 39.9e9 }),
+        stock("PAH3.DE", "Porsche Automobil Holding SE", { ...german, marketCap: 7.1e9 }),
+        stock("PSHE", "Porsche Automobil Holding SE Pfd.", { ...german, exchange: "WAR", currency: "PLN", marketCap: 32.3e9 })]
+        : [SUBJECT, stock("ZETA", "Zeta Corp", { marketCap: 500, peRatio: 15, revenueGrowthPct: 20 }),
+          stock("ACME-B", "Acme Inc Class B", { isin: "different-share-class" }),
+          stock("ACME-SW", "Acme Swiss", { primaryTicker: "ACME" }),
+          stock("BETA", "Beta Inc", { country: "Canada", currency: "CAD" }),
+          stock("OTHER-ACME", "Other name", { lei: "ACME-LEI" }),
+          stock("ZETA-B", "Zeta Corporation Class B", { isin: "another-share-class" }),
+          // Another vendor's spelling of the subject's industry.
+          stock("GAMMA", "Gamma Software", { industry: "Software-Application", marketCap: 2000 }),
+          stock("ALPHA", "Alpha AG", { marketCap: 1000 }),
+          stock("RENAMED", "Old peer", { lifecycleStatus: "RENAMED", succeededBy: "NEW" }),
+          stock("FUND", "Software fund", { quoteType: "ETF" }),
+          stock("BADCLASS", "Bad classification", { industry: "Banks", sector: "Financial Services" })];
       return { body: mode === "empty-peers" ? [SUBJECT] : peers };
     }
     const term = url.searchParams.get("search");
@@ -134,7 +147,7 @@ test("search exposes read-only SDK metadata and resolves native/MIC-qualified ti
   });
 });
 
-test("Yahoo alternatives retain venue checks, numeric padding and share class; never auto-select", async () => {
+test("Suffix alternatives retain venue checks, numeric padding and share class; never auto-select", async () => {
   reset();
   await withClient(async client => {
     for (const [query, expected] of [["BMW.DE", "BMW"], ["0005.HK", "5"], ["ERIC-B.ST", "ERIC B@XSTO"]]) {
@@ -143,7 +156,7 @@ test("Yahoo alternatives retain venue checks, numeric padding and share class; n
       assert.equal(data.status, "candidate");
       assert.equal(data.resolvedTicker, null);
       assert.deepEqual(data.candidates.map(row => row.ticker), [expected]);
-      assert.equal(data.candidates[0].match, "venue_checked_yahoo_alternative");
+      assert.equal(data.candidates[0].match, "venue_checked_suffix_alternative");
     }
   });
 });
@@ -262,7 +275,7 @@ test("screen_stocks lists every preset without reads and executes exactly the di
       assert.equal(data.coverage.totalMatches, null);
       assert.equal(data.results[0].reportingCurrency, null);
       assert.deepEqual(data.results[0].growthObservationsNewestFirst.revenuePct, [null, null]);
-      assert.ok(data.warnings.some(warning => /fiscal periods, source timestamps and reporting currencies/.test(warning)));
+      assert.ok(data.warnings.some(warning => /Rows omit fiscal periods and source dates/.test(warning)));
     }
   });
 });
@@ -333,31 +346,66 @@ test("custom screen defaults and rule-group controls remain available alongside 
   });
 });
 
-test("peer discovery excludes same issuers, share classes, secondaries and wrong classification", async () => {
+test("peer discovery keeps the API's closest-first order and excludes same issuers, share classes, secondaries and wrong classification", async () => {
   reset();
   await withClient(async client => {
     const result = await call(client, "find_stock_peers", { ticker: "ACME" });
     const data = result.structuredContent;
     assert.equal(data.selection.effectiveMatchBy, "industry");
-    assert.deepEqual(data.peers.map(row => row.ticker), ["ALPHA", "ZETA", "BETA"]);
+    // Not re-sorted: by name this was ALPHA, ZETA, BETA (and SAP's peers began with a $1.8 million company).
+    assert.deepEqual(data.peers.map(row => row.ticker), ["ZETA", "BETA", "GAMMA", "ALPHA"]);
     assert.equal(data.coverage.duplicateIssuerExclusions, 4);
-    assert.deepEqual(data.comparison.arguments.tickers, ["ACME", "ALPHA", "ZETA", "BETA"]);
-    assert.equal(data.peers[1].storedMetrics.marketCapCurrency, null);
+    assert.deepEqual(data.comparison.arguments.tickers, ["ACME", "ZETA", "BETA", "GAMMA", "ALPHA"]);
+    assert.equal(data.peers[0].storedMetrics.marketCap, 500);
+    assert.equal(data.peers[0].storedMetrics.marketCapCurrency, "USD");
+    assert.equal(data.peers[1].storedMetrics.marketCapCurrency, null, "no cap, no currency");
     assert.equal(data.peers[1].storedMetrics.asOfDate, null);
-    assert.match(data.selection.order, /not ranked/);
+    assert.equal(data.peers[0].matchReason, "Same stored industry and country");
+    assert.equal(data.peers[2].matchReason, 'Same stored industry and country (stored as "Software-Application")');
+    assert.match(data.selection.order, /^Closest first/);
+    assert.match(data.selection.order, /Not ranked by business similarity/);
     assert.equal(requests.length, 2);
-    assert.equal(requests[1].url.searchParams.get("industry"), "Software");
+    assert.equal(requests[1].url.searchParams.get("closestTo"), "ACME");
+    assert.equal(requests[1].url.searchParams.get("industry"), "Software - Application");
     assert.equal(requests[1].url.searchParams.get("includeSecondary"), "false");
     assert.equal(requests.some(entry => entry.url.pathname.includes("/build")), false);
     assert.ok(Buffer.byteLength(JSON.stringify(result)) < 240 * 1024);
   });
 });
 
+test("peers ranked by size keep only the closest line of each issuer", async () => {
+  reset("issuer-lines");
+  await withClient(async client => {
+    const data = (await call(client, "find_stock_peers", { ticker: "ACME", limit: 10 })).structuredContent;
+    // Ordinary, preferred and depositary lines sit side by side once peers are ranked by size.
+    assert.deepEqual(data.peers.map(row => row.ticker), ["VOW3", "MBG.DE", "HMC", "PAH3.DE"]);
+    assert.equal(data.coverage.duplicateIssuerExclusions, 4);
+    assert.equal(data.peers[0].storedMetrics.marketCapCurrency, "EUR");
+  });
+});
+
+test("issuer names ignore trailing legal forms and share-line words only", async () => {
+  const { sameIssuer } = await import("../dist/tools/stockDiscoveryData.js");
+  const same = (a, b) => sameIssuer({ ticker: "A", company: a }, { ticker: "B", company: b });
+  for (const [a, b] of [["Honda Motor", "Honda Motor Co Ltd"],
+    ["Taiwan Semiconductor Manufacturing", "Taiwan Semiconductor Manufacturing Company Limited"],
+    ["Volkswagen AG", "VOLKSWAGEN AG VZ ADR1/10"], ["Porsche Automobil Holding SE", "Porsche Automobil Holding SE Pfd."],
+    ["Bayerische Motoren Werke Aktiengesellschaft", "Bayerische Motoren Werke AG"],
+    ["The Coca-Cola Company", "Coca-Cola Co"], ["Sony Group Corp", "Sony Group Corporation Sponsored ADR"],
+    ["Banco Santander, S.A.", "Banco Santander SA"]]) {
+    assert.equal(same(a, b), true, `${a} / ${b}`);
+  }
+  for (const [a, b] of [["Porsche AG", "Porsche Automobil Holding SE"], ["Preferred Bank", "Bank Inc"],
+    ["Coca-Cola Co", "Coca-Cola Consolidated Inc"], ["Adriatic Metals PLC", "Metals Inc"]]) {
+    assert.equal(same(a, b), false, `${a} / ${b}`);
+  }
+});
+
 test("peer country filters, classification fallback and empty results are explicit", async () => {
   reset();
   await withClient(async client => {
     const sameCountry = await call(client, "find_stock_peers", { ticker: "ACME", sameCountryOnly: true });
-    assert.deepEqual(sameCountry.structuredContent.peers.map(row => row.ticker), ["ALPHA", "ZETA"]);
+    assert.deepEqual(sameCountry.structuredContent.peers.map(row => row.ticker), ["ZETA", "GAMMA", "ALPHA"]);
     assert.equal(requests[1].url.searchParams.get("country"), "United States");
     reset("no-industry");
     const fallback = await call(client, "find_stock_peers", { ticker: "ACME" });

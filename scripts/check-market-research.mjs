@@ -37,7 +37,9 @@ class RateLimited extends CheckFailure {}
 const object = value => value != null && typeof value === "object" && !Array.isArray(value);
 const finite = value => typeof value === "number" && Number.isFinite(value);
 const instant = value => typeof value === "string" && Number.isFinite(Date.parse(value)) && /(?:Z|[+-]\d\d:\d\d)$/.test(value);
-const log = (check, status, summary = {}) => console.log(JSON.stringify({ check, status, ...summary }));
+// find_stock_peers matches labels without case, spaces or punctuation ("Software - Application" = "Software-Application").
+const labelKey = value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const log =(check, status, summary = {}) => console.log(JSON.stringify({ check, status, ...summary }));
 
 function options(args) {
   if (args.length === 1 && ["--help", "-h"].includes(args[0])) return { help: true };
@@ -145,7 +147,7 @@ async function run(config) {
       assert.ok(data.candidates.some(row => row.ticker === "AAPL" && row.match === "exact_native_ticker"), "exact AAPL candidate missing");
       return summary;
     });
-    await check("Yahoo venue alternative", "search_stocks", { query: "BMW.DE", limit: 5 }, data => {
+    await check("Suffix venue alternative", "search_stocks", { query: "BMW.DE", limit: 5 }, data => {
       const summary = searchSummary(data);
       assert.ok(data.candidates.some(row => (row.ticker === "BMW" || row.ticker.startsWith("BMW@")) && ["XETRA", "XETR"].includes(row.exchange)), "BMW.DE must yield the native BMW/XETRA listing, including collision-qualified native tickers");
       return summary;
@@ -187,7 +189,7 @@ async function run(config) {
         assert.notEqual(row.ticker, "MSFT", "subject returned as its own peer");
         assert.equal(row.primaryTicker, null, "secondary listing returned as peer");
         assert.ok(row.quoteType == null || row.quoteType === "EQUITY", "non-equity returned as peer");
-        assert.equal(row[data.selection.effectiveMatchBy], data.selection.classificationValue, "peer classification mismatch");
+        assert.equal(labelKey(row[data.selection.effectiveMatchBy]), labelKey(data.selection.classificationValue), "peer classification mismatch");
       }
       assert.equal(new Set(peers.map(row => row.ticker)).size, peers.length, "duplicate peer ticker");
       assert.ok(data.comparison?.arguments?.tickers.length <= 5, "compare_stocks continuation exceeds five tickers");

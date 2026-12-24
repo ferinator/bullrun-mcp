@@ -10,7 +10,7 @@ interface ForwardEstimate {
   fiscalQuarter: number;
   periodType: "ANNUAL" | "QUARTERLY";
   asOfDate: string;
-  source: string;
+  source: string | null;
   sourceCurrency: string | null;
   revenueAvg: number | null;
   revenueLow: number | null;
@@ -108,7 +108,7 @@ const inputSchema = {
 };
 
 /**
- * refresh: whether a read also asks the API to queue a background consensus refresh from Yahoo.
+ * refresh: whether a read also asks the API to queue a background consensus refresh.
  * Research-only sessions pass false, which makes the tool a read of Bullrun's stored snapshots.
  */
 export function registerGetForwardEstimates(server: McpServer, { refresh = true }: { refresh?: boolean } = {}): void {
@@ -118,7 +118,7 @@ export function registerGetForwardEstimates(server: McpServer, { refresh = true 
       title: "Get forward estimates",
       annotations: { readOnlyHint: !refresh, destructiveHint: false, openWorldHint: refresh },
       description:
-        "Read cached Yahoo analyst consensus revenue/EPS estimates and available EPS revision percentages for one exact Bullrun ticker. "
+        "Read cached analyst consensus revenue/EPS estimates and available EPS revision percentages for one exact Bullrun ticker. "
         + (refresh
           ? "A free background refresh checks supported symbols on demand, storing at most one snapshot per day; the first read may be empty. "
           : "This connection reads stored snapshots only and does not request a refresh; a ticker without a stored snapshot returns no rows. ")
@@ -176,10 +176,10 @@ export function registerGetForwardEstimates(server: McpServer, { refresh = true 
           estimates: estimates.map((row) => ({ ...row, period: periodLabel(row) })),
           warnings: [
             ...(estimates.length === 0 ? [refresh
-              ? "No consensus rows are currently stored for this ticker/filter. A free refresh may be running in the background, or Yahoo may have no coverage; this response does not confirm completion."
-              : "No consensus rows are stored for this ticker/filter. This connection does not request a refresh, and Yahoo may have no coverage; missing estimates are unknown, not zero."] : []),
+              ? "No consensus rows are currently stored for this ticker/filter. A free refresh may be running in the background, or the source may have no coverage; this response does not confirm completion."
+              : "No consensus rows are stored for this ticker/filter. This connection does not request a refresh, and the source may have no coverage; missing estimates are unknown, not zero."] : []),
             ...(prices.failure ? [`${failureText("The latest price", prices.failure)} Forward P/E and PEG are null for that reason only.`] : []),
-            "Yahoo consensus is an aggregated analyst estimate, not issuer guidance or a verified forecast. Missing values are unavailable; EBITDA, management guidance and revenue revisions are not populated by this feed.",
+            "Consensus is an aggregated analyst estimate, not issuer guidance or a verified forecast. Missing values are unavailable; EBITDA, management guidance and revenue revisions are not populated by this feed.",
           ],
         };
 

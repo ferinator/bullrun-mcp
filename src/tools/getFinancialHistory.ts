@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
+import { labelQuarter, quarterLabels, QUARTER_LABEL_NOTE, type QuarterLabels } from "./fiscalPeriods.js";
 import { identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText, tidy } from "./stockIdentity.js";
 import { reportedEbitdaWarnings } from "./financialQuality.js";
 
@@ -50,6 +51,8 @@ interface Financials {
 
 interface HistoryRow {
   period: string;
+  /** The calendar quarter the period ended in, when that differs from how the company counts. */
+  calendarQuarter?: string;
   fiscalYear: number | null;
   fiscalQuarter: number | null;
   sourceCurrency: string | null;
@@ -105,12 +108,6 @@ interface HistoryRow {
 }
 
 type PeriodType = "annual" | "quarterly" | "both";
-
-function periodLabel(fy: number | null, fq: number | null): string {
-  if (fy == null) return "unknown";
-  if (fq == null || fq === 0) return `FY${fy}`;
-  return `FY${fy} Q${fq}`;
-}
 
 function periodRank(row: Financials | HistoryRow): number {
   return (row.fiscalYear ?? 0) * 10 + (row.fiscalQuarter ?? 0);
@@ -168,11 +165,9 @@ function filterYears(rows: Financials[], years: number): Financials[] {
   return rows.filter((row) => row.fiscalYear == null || row.fiscalYear >= firstYear);
 }
 
-function toHistoryRow(row: Financials): HistoryRow {
+function toHistoryRow(row: Financials, labels: QuarterLabels): HistoryRow {
   return {
-    period: periodLabel(row.fiscalYear, row.fiscalQuarter),
-    fiscalYear: row.fiscalYear,
-    fiscalQuarter: row.fiscalQuarter,
+    ...labelQuarter(row.fiscalYear, row.fiscalQuarter, labels),
     sourceCurrency: row.sourceCurrency,
     reportingScale: row.reportingScale,
     incomeStatement: {
@@ -323,13 +318,15 @@ export function registerGetFinancialHistory(server: McpServer): void {
         const periodType = args.periodType as PeriodType;
         const usableRows = args.includeEmptyRows ? rawRows : rawRows.filter(hasFinancialData);
         const scopedRows = filterYears(usableRows, args.years);
+        // Read from every stored year: the window asked for may hold no complete fiscal year.
+        const labels = quarterLabels(rawRows);
         const annual = scopedRows
           .filter((row) => row.fiscalQuarter === 0)
-          .map(toHistoryRow)
+          .map((row) => toHistoryRow(row, labels))
           .sort((a, b) => periodRank(b) - periodRank(a));
         const quarterly = scopedRows
           .filter((row) => row.fiscalQuarter != null && row.fiscalQuarter >= 1 && row.fiscalQuarter <= 4)
-          .map(toHistoryRow)
+          .map((row) => toHistoryRow(row, labels))
           .sort((a, b) => periodRank(b) - periodRank(a));
 
         const selectedRows =
@@ -338,6 +335,7 @@ export function registerGetFinancialHistory(server: McpServer): void {
         if (!stock) warnings.push("No exact stock identity row was found; statement rows are still keyed by the requested ticker.");
         if (annual.length === 0 && periodType !== "quarterly") warnings.push("No annual financial rows found in the requested window.");
         if (quarterly.length === 0 && periodType !== "annual") warnings.push("No quarterly financial rows found in the requested window.");
+        if (labels.warning && quarterly.length > 0 && periodType !== "annual") warnings.push(labels.warning);
         warnings.push(...reportedEbitdaWarnings(selectedRows.map(row => ({
           period: row.period,
           ebit: row.incomeStatement.ebit,
@@ -358,12 +356,14 @@ export function registerGetFinancialHistory(server: McpServer): void {
             returnedRows: selectedRows.length,
             sourceCurrencies: sourceCurrencies(selectedRows),
             annualRowsMayIncludeRollups: true,
+            ...(periodType === "annual" ? {} : { quarterLabels: labels.basis === "unknown" ? "unverified" : "fiscal" }),
           },
           summary: growthSummary(annual),
           methodology: {
             window: "Fiscal years are counted backward from the latest stored usable fiscal year; missing periods are not filled.",
             growth: "Growth compares adjacent stored annual rows, which may span missing years. CAGR uses positive stored annual values and elapsed fiscal years; neither normalizes currency changes.",
             statements: "Annual rows may include stored rollups. Read sourceCurrency and reportingScale on each row; reporting periods are not publication or collection dates.",
+            ...(periodType !== "annual" && labels.basis === "calendar" ? { quarters: QUARTER_LABEL_NOTE } : {}),
             detail: "Default: five fiscal years of annual rows. Set years and periodType explicitly for longer or quarterly research.",
           },
           annual: periodType === "quarterly" ? undefined : annual,

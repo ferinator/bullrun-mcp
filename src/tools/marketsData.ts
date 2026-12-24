@@ -123,13 +123,13 @@ const METRIC_HISTORY: Record<string, string> = {
   debt: "IMF_WLD_DEBT",
   brent: "DCOILBRENTEU",
   wti: "DCOILWTICO",
-  gold: "YAHOO_GC_F",
-  dxy: "YAHOO_DXY",
+  gold: "WB_GOLD",
+  dxy: "DTWEXBGS",
   us10y: "DGS10",
   curve: "T10Y2Y",
-  vix: "YAHOO_VIX",
+  vix: "MKT_VIX",
   eurusd: "DEXUSEU",
-  btc: "YAHOO_BTC_USD",
+  btc: "MKT_BTC_USD",
 };
 
 const CENTRAL_BANK_HISTORY: Record<string, string> = {
@@ -145,8 +145,8 @@ const COMMODITY_HISTORY: Record<string, string> = {
   "Brent Oil": "DCOILBRENTEU",
   "WTI Oil": "DCOILWTICO",
   "Natural Gas": "DHHNGSP",
-  Gold: "YAHOO_GC_F",
-  Copper: "YAHOO_HG_F",
+  Gold: "WB_GOLD",
+  Copper: "WB_COPPER",
 };
 
 const CURRENCY_HISTORY: Record<string, string> = {
@@ -157,44 +157,44 @@ const CURRENCY_HISTORY: Record<string, string> = {
   "USD/CAD": "DEXCAUS",
   "AUD/USD": "DEXUSAL",
   "USD/CHF": "DEXSZUS",
-  "USD/HKD": "YAHOO_HKD_X",
-  "USD/SGD": "YAHOO_SGD_X",
+  "USD/HKD": "MKT_HKD_X",
+  "USD/SGD": "MKT_SGD_X",
   "USD/INR": "DEXINUS",
-  "EUR/GBP": "YAHOO_EURGBP_X",
+  "EUR/GBP": "MKT_EURGBP_X",
   "USD/KRW": "DEXKOUS",
   "USD/MXN": "DEXMXUS",
   "NZD/USD": "DEXUSNZ",
-  "USD/TWD": "YAHOO_TWD_X",
-  "USD/SEK": "YAHOO_SEK_X",
-  "EUR/JPY": "YAHOO_EURJPY_X",
-  "EUR/CHF": "YAHOO_EURCHF_X",
+  "USD/TWD": "MKT_TWD_X",
+  "USD/SEK": "MKT_SEK_X",
+  "EUR/JPY": "MKT_EURJPY_X",
+  "EUR/CHF": "MKT_EURCHF_X",
   "USD/BRL": "DEXBZUS",
-  "USD/NOK": "YAHOO_NOK_X",
+  "USD/NOK": "MKT_NOK_X",
 };
 
 const INDEX_HISTORY: Record<string, string> = {
-  "S&P 500": "YAHOO_GSPC",
-  "Nasdaq-100": "YAHOO_NDX",
-  "Dow Jones": "YAHOO_DJI",
-  "Russell 2000": "YAHOO_RUT",
-  "MSCI World": "YAHOO_URTH",
-  "MSCI ACWI": "YAHOO_ACWI",
-  "FTSE All-World": "YAHOO_VT",
-  "FTSE 100": "YAHOO_FTSE",
-  DAX: "YAHOO_GDAXI",
-  "CAC 40": "YAHOO_FCHI",
-  "Euro Stoxx 50": "YAHOO_STOXX50E",
-  "STOXX Europe 600": "YAHOO_STOXX",
-  SMI: "YAHOO_SSMI",
-  "Nikkei 225": "YAHOO_N225",
-  TOPIX: "YAHOO_1306_T",
-  "Hang Seng": "YAHOO_HSI",
-  "CSI 300": "YAHOO_000300_SS",
-  "Nifty 50": "YAHOO_NSEI",
-  Sensex: "YAHOO_BSESN",
+  "S&P 500": "MKT_GSPC",
+  "Nasdaq-100": "MKT_NDX",
+  "Dow Jones": "MKT_DJI",
+  "Russell 2000": "MKT_RUT",
+  "MSCI World": "MKT_URTH",
+  "MSCI ACWI": "MKT_ACWI",
+  "FTSE All-World": "MKT_VT",
+  "FTSE 100": "MKT_FTSE",
+  DAX: "MKT_GDAXI",
+  "CAC 40": "MKT_FCHI",
+  "Euro Stoxx 50": "MKT_STOXX50E",
+  "STOXX Europe 600": "MKT_STOXX",
+  SMI: "MKT_SSMI",
+  "Nikkei 225": "MKT_N225",
+  TOPIX: "MKT_1306_T",
+  "Hang Seng": "MKT_HSI",
+  "CSI 300": "MKT_000300_SS",
+  "Nifty 50": "MKT_NSEI",
+  Sensex: "MKT_BSESN",
 };
 
-/** 10Y sovereign yields on the bonds card (daily CNBC bars). */
+/** 10Y sovereign yields on the bonds card (daily bars). */
 const YIELD_COUNTRIES: Record<string, string> = {
   "United States": "US", Germany: "DE", Japan: "JP", "United Kingdom": "GB", France: "FR", Italy: "IT",
   China: "CN", Canada: "CA", Brazil: "BR", "South Korea": "KR", Australia: "AU", Spain: "ES",
@@ -209,11 +209,11 @@ const ALIASES: Record<string, string> = {
   "snb": "BIS_CBPOL_CH", "swiss national bank": "BIS_CBPOL_CH",
   "boc": "BIS_CBPOL_CA", "bank of canada": "BIS_CBPOL_CA",
   "brent": "DCOILBRENTEU", "wti": "DCOILWTICO", "oil": "DCOILBRENTEU", "natural gas": "DHHNGSP",
-  "gold": "YAHOO_GC_F", "copper": "YAHOO_HG_F", "bitcoin": "YAHOO_BTC_USD", "btc": "YAHOO_BTC_USD",
-  "vix": "YAHOO_VIX", "dxy": "YAHOO_DXY", "dollar index": "YAHOO_DXY",
+  "gold": "WB_GOLD", "copper": "WB_COPPER", "bitcoin": "MKT_BTC_USD", "btc": "MKT_BTC_USD",
+  "vix": "MKT_VIX", "dxy": "DTWEXBGS", "dollar index": "DTWEXBGS", "broad dollar": "DTWEXBGS",
   "us 2s10s": "T10Y2Y", "2s10s": "T10Y2Y", "yield curve": "T10Y2Y", "us yield curve": "T10Y2Y",
-  "spx": "YAHOO_GSPC", "sp500": "YAHOO_GSPC", "s&p": "YAHOO_GSPC", "nasdaq": "YAHOO_NDX", "dow": "YAHOO_DJI",
-  "nikkei": "YAHOO_N225", "ftse": "YAHOO_FTSE", "stoxx 50": "YAHOO_STOXX50E", "hang seng": "YAHOO_HSI",
+  "spx": "MKT_GSPC", "sp500": "MKT_GSPC", "s&p": "MKT_GSPC", "nasdaq": "MKT_NDX", "dow": "MKT_DJI",
+  "nikkei": "MKT_N225", "ftse": "MKT_FTSE", "stoxx 50": "MKT_STOXX50E", "hang seng": "MKT_HSI",
   "global gdp": "WB_WLD_GDP", "world gdp": "WB_WLD_GDP", "global inflation": "OECD_CPI_YOY",
   "global debt": "IMF_WLD_DEBT", "us cpi": "BLS_US_CPI_YOY", "us inflation": "BLS_US_CPI_YOY",
 };
@@ -225,7 +225,7 @@ function norm(s: string): string {
 /** Every named instrument the history tool understands, for discovery and error messages. */
 export function historyCatalog(): Record<string, Record<string, string>> {
   const yields: Record<string, string> = {};
-  for (const [country, cc] of Object.entries(YIELD_COUNTRIES)) yields[`${country} 10Y`] = `CNBC_${cc}10Y`;
+  for (const [country, cc] of Object.entries(YIELD_COUNTRIES)) yields[`${country} 10Y`] = `YIELD_${cc}10Y`;
   const banks: Record<string, string> = {};
   for (const [cc, code] of Object.entries(CENTRAL_BANK_HISTORY)) banks[cc] = code;
   return {
@@ -261,7 +261,7 @@ export function resolveInstrument(query: string): string | null {
     const who = yieldMatch[1].trim();
     for (const [country, cc] of Object.entries(YIELD_COUNTRIES)) {
       if (norm(country) === who || cc.toLowerCase() === who || (who === "us" && cc === "US") || (who === "uk" && cc === "GB")) {
-        return `CNBC_${cc}10Y`;
+        return `YIELD_${cc}10Y`;
       }
     }
   }

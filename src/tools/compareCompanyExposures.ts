@@ -155,7 +155,7 @@ export function registerCompareCompanyExposures(server: McpServer): void {
     const resolvedReads = await mapWithConcurrency(validTickers, 3, async input => {
       const network = await graph(input);
       if (!network || network.status !== "none" || network.nodes?.length) return { input, symbol: input, network, notes: [] as string[] };
-      // No graph under the typed ticker. It may be a bare code or Yahoo symbol of a stored
+      // No graph under the typed ticker. It may be a bare code or suffixed symbol of a stored
       // listing (6324 is stored as 6324.T), so look the ticker up before calling it unknown.
       const resolution = await resolveStockTicker(input).catch(() => null);
       if (!resolution) return { input, symbol: input, network, notes: [] };

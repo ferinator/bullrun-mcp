@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { bullrunPost } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { toolResult } from "./etfData.js";
+import { runStockScreen, unknownFilterWarnings } from "./stockScreen.js";
 import { cleanText, finiteNumber } from "./stockDiscoveryData.js";
 
 type Rule = { metric: string; operator: ">" | ">=" | "<="; value: string; valueMax: string; unit: ""; groupId: 1 };
@@ -48,8 +48,8 @@ const SCREENER_METHOD = {
   evaluation: "The existing backend screener evaluates these exact rules; same-group rules are ANDed. No local financial estimates or model/guru strategy replication is performed.",
   growth: "Growth = (newer - older) / abs(older) * 100. Each available adjacent observation in the lookback must pass. Missing/zero-base segments are skipped by the backend; at least one comparable segment is required. This does not establish consecutive calendar-year coverage or a CAGR.",
   annual: "Annual mode uses reported annual rows, with the backend's existing four-quarter aggregation fallback when no annual row exists. The endpoint does not identify which returned row used that fallback or expose fiscal dates/currencies.",
-  coverage: "The backend scans at most 5,000 candidates after categorical/listing filters, before applying numeric rules and sorting. It does not return evaluated or full-match counts; results cannot be described as an exhaustive global screen.",
-  units: "Yield and growth thresholds are percentage points. Positive monetary filters compare reported values with zero and do not compare amounts across currencies. No FX normalization is performed; output monetary currencies/dates are unknown in this endpoint.",
+  coverage: "The rules run on at most 5,000 companies: the largest by market cap in US dollars after the sector, industry and country filters. coverage.evaluationLimitReached says whether smaller ones were left out.",
+  units: "Yield and growth thresholds are percentage points. The monetary filters only test whether a reported value is above zero. Amounts in the rows are the company's own: latest* figures in reportingCurrency, marketCapUsd in US dollars at the latest stored exchange rate.",
   dividendYield: "The backend uses stored dividend events and a recent close for an event-derived yield where available. With dividend history but no recent payment, the result is null; without event history it can fall back to the provider valuation yield. The endpoint does not identify the per-row basis, so a provider fallback must not be labeled trailing or forward yield.",
 };
 
@@ -66,10 +66,11 @@ function project(row: Record<string, unknown>) {
   return {
     ticker: cleanText(row.ticker, 80), company: cleanText(row.company), exchange: cleanText(row.exchange, 60),
     sector: cleanText(row.sector, 100), industry: cleanText(row.industry, 140), country: cleanText(row.country, 80),
+    marketCapUsd: finiteNumber(row.marketCapUsd) == null ? null : Math.round(row.marketCapUsd as number),
     peRatio: finiteNumber(row.peRatio), dividendYieldPct: finiteNumber(row.dividendYield),
     latestNetIncome: finiteNumber(row.latestNetIncome), latestFreeCashflow: finiteNumber(row.latestFreeCashflow),
     latestOperatingCashflow: finiteNumber(row.latestOperatingCashflow), latestRevenue: finiteNumber(row.latestRevenue),
-    reportingCurrency: null, fiscalPeriod: null,
+    reportingCurrency: cleanText(row.financialCurrency, 12), fiscalPeriod: null,
     growthObservationsNewestFirst: { revenuePct: growth(row.revenueSeries), epsPct: growth(row.dilutedEpsSeries), dividendPct: growth(row.dividendsPerShareSeries) },
   };
 }
@@ -89,21 +90,25 @@ export async function runStockScreenPreset(args: PresetScreenArgs) {
     const rules = preset.rules.map((entry, index) => ({ ...entry, id: `preset-${index + 1}` }));
     const filter = { rules, lookbackMode: "annual", lookback: args.lookback, sector: args.sector ?? "", industry: args.industry ?? "",
       country: "", countries: [...new Set(args.countries)], includeSecondary: false };
-    const params = new URLSearchParams({ includeInactive: "false", limit: String(args.limit), sortBy: preset.sortBy, order: preset.order });
-    const raw = await bullrunPost<unknown>(`/api/screener/filter?${params}`, filter, 20_000);
-    if (!Array.isArray(raw)) throw new Error("Invalid screener response");
+    const screen = await runStockScreen<Record<string, unknown>>(filter,
+      { includeInactive: "false", limit: String(args.limit), sortBy: preset.sortBy, order: preset.order }, 20_000);
+    const raw = screen.rows;
     const rows = raw.slice(0, args.limit).filter((row): row is Record<string, unknown> => row != null && typeof row === "object" && typeof row.ticker === "string").map(project);
     return toolResult({ action: "run", preset: { key: args.preset, label: preset.label, description: preset.description },
       retrievedAt: new Date().toISOString(), query: { ...filter, sortBy: preset.sortBy, order: preset.order, includeInactive: false, limit: args.limit },
       returnedCount: rows.length, results: rows,
-      coverage: { evaluatedCount: null, totalMatches: null, backendCandidateCap: 5_000, resultLimit: args.limit,
+      coverage: { evaluatedCount: screen.candidateCount, totalMatches: screen.matchCount, evaluationLimitReached: screen.candidateLimitReached,
+        backendCandidateCap: 5_000, resultLimit: args.limit,
         resultLimitReached: raw.length >= args.limit, completeUniverse: false },
       continuation: { tool: "screen_stocks", arguments: { ...filter, sortBy: preset.sortBy, order: preset.order, includeInactive: false, limit: args.limit } },
       methodology: SCREENER_METHOD,
-      warnings: ["Results are a bounded screen; the backend does not expose total evaluated or matching counts.",
-        "The endpoint omits fiscal periods, source timestamps and reporting currencies. Drill into exact tickers with get_financial_history or compare_stocks before comparing monetary figures or reporting periods.",
+      warnings: [
+        ...(screen.candidateLimitReached ? [`The rules ran on the ${screen.candidateCount} largest companies by market cap in US dollars; smaller ones were not checked.`] : []),
+        ...(screen.inUsd ? [] : ["This answer is a bounded screen without matching counts or reporting currencies."]),
+        "Rows omit fiscal periods and source dates. Drill into exact tickers with get_financial_history or compare_stocks before comparing reporting periods.",
         ...(raw.length >= args.limit ? ["The output limit was reached; other matching stocks may be omitted."] : []),
         ...(rows.length ? [] : ["No matching rows were returned by this bounded screen. Missing data and coverage constraints can exclude companies."]),
+        ...(raw.length ? [] : await unknownFilterWarnings({ sector: args.sector, industry: args.industry, countries: filter.countries })),
         ...(rows.length < Math.min(raw.length, args.limit) ? ["Malformed rows without a ticker were omitted."] : []),
         "These results do not assess future returns, dividend safety, moat or suitability."],
     });

@@ -10,10 +10,10 @@ Use the **read-only research server** for all the public setups below.
 https://mcp.bull-run.org/research/mcp
 ```
 
-It speaks **Streamable HTTP** and exposes 39 tools. **Public research needs no API key or
+It speaks **Streamable HTTP** and exposes 40 tools. **Public research needs no API key or
 Bullrun account.** For personal portfolios, saved research and drafts, connect to
 **`https://mcp.bull-run.org/account/mcp`** in a supported client and authorize with Google.
-It offers all 48 tools and initiates OAuth. Existing connections to
+It offers all 49 tools and initiates OAuth. Existing connections to
 `https://mcp.bull-run.org/mcp` can still discover the full catalog, but anonymous callers
 cannot use the nine account tools. Choose one connection per client.
 
@@ -41,12 +41,26 @@ and marketplace policies, which are unchanged.
 
 </details>
 
+<details>
+<summary>Prices from the Zagreb Stock Exchange</summary>
+
+The Zagreb Stock Exchange is the source and owner of the end-of-day prices Bullrun reads from
+it. It is not liable for their completeness or accuracy, or for any damage from their use. The
+MCP server gives them only to signed-in accounts that accepted the
+[terms for these prices](https://bull-run.org/terms#zagreb-prices): personal, non-commercial
+use, no resale or redistribution, no database or other product built from them, and the
+Exchange named as source and owner. Connect the account endpoint and accept them once on that
+page. Until then an answer leaves these prices out and says so; with them, it carries the
+credit above.
+
+</details>
+
 > No JSON editing required for Claude — add the remote URL in the connector settings. The configs
 > below are for clients that connect via a file.
 
 ## Protocol compatibility and response size
 
-Bullrun 0.9.1 supports the current MCP 2026-07-28 protocol and older clients that use
+Bullrun 0.10.0 supports the current MCP 2026-07-28 protocol and older clients that use
 an `initialize` handshake, over the same server URLs. Existing authentication and
 tool access do not change. Reconnect if your assistant keeps an older cached catalog.
 
@@ -80,7 +94,7 @@ when needed; pass `periodType` and `years` explicitly in a tool call.
   position, concentration), filing risk factors and supplier concentration
   (`get_company_risk`); named competitors, suppliers, customers and partners with verified
   evidence and quantified dependence (`get_company_relationships`); the universe ranked by any
-  dial (`screen_risk_board`) and this week's band changes (`get_risk_movers`).
+  dial (`screen_risk_board`) and this week's band changes (the same tool with `changedWithinDays`).
 - **Follow global markets and macro** — indices, policy rates, 10Y yields, FX, commodities, the
   economic calendar and news in one call (`get_global_markets_overview`); a country's macro
   stress score and its inputs (`get_country_macro`); countries ranked on GDP growth, inflation,
@@ -107,7 +121,7 @@ when needed; pass `periodType` and `years` explicitly in a tool call.
 
 ## Version 0.8 compatibility
 
-The modern catalog contains 48 tools. Older clients can reconnect to
+The modern catalog contains 49 tools. Older clients can reconnect to
 `https://mcp.bull-run.org/legacy/mcp` to retain `query_etfs`,
 `screen_stock_presets`, `analyze_etf_overlap`, and `analyze_portfolio_fit`.
 Use `https://mcp.bull-run.org/account/legacy/mcp` when an OAuth login challenge

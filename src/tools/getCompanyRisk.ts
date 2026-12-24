@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
+import { readCompanyRiskHistory } from "./getCompanyRiskHistory.js";
 import {
   failureText,
   identityPayload,
@@ -13,7 +14,7 @@ import {
   type ReadFailure,
 } from "./stockIdentity.js";
 import { clipText } from "./textClip.js";
-import { foldDuplicateEvents } from "./eventFolding.js";
+import { foldDuplicateEvents, leaveRoomForStories } from "./eventFolding.js";
 import { toolResult } from "./etfData.js";
 import {
   BAND_SCALE,
@@ -24,7 +25,7 @@ import {
   type RiskDialCluster,
 } from "./riskData.js";
 
-const MODULES = ["dials", "risk_factors", "supplier_exposure", "events", "headline"] as const;
+const MODULES = ["dials", "risk_factors", "supplier_exposure", "events", "headline", "history"] as const;
 type Module = (typeof MODULES)[number];
 const DEFAULT_MODULES: Module[] = ["dials", "risk_factors", "supplier_exposure"];
 
@@ -82,6 +83,7 @@ interface CompanyEvent {
   status: string | null;
   confidence: number | null;
   sourceUrl: string | null;
+  sourceType: string | null;
   publishedAt: string | null;
   discoveredAt: string | null;
 }
@@ -100,13 +102,15 @@ const inputSchema = {
   ticker: z.string().min(1)
     .describe("Bullrun ticker, e.g. \"AAPL\", \"ASML\", \"NESN\", \"6324.T\" or \"0700.HK\". " + TICKER_CONVENTION),
   include: z.array(z.enum(MODULES)).min(1).optional()
-    .describe("Modules to return. dials = composite + six mechanism dials (market expectation, operating pressure, cash conversion, leverage, competitive position, concentration); risk_factors = filing-derived risk factors (10-K/annual report) with severity and mechanism; supplier_exposure = identified supplier spend concentration; events = recent restructuring/legal/supply/recall events; headline = latest news headline beside the dials. Default: dials, risk_factors, supplier_exposure."),
+    .describe("Modules to return. dials = composite + six mechanism dials (market expectation, operating pressure, cash conversion, leverage, competitive position, concentration); risk_factors = filing-derived risk factors (10-K/annual report) with severity and mechanism; supplier_exposure = identified supplier spend concentration; events = recent restructuring/legal/supply/recall events; headline = latest news headline beside the dials; history = how the scores changed over the latest stored dates and which inputs moved them (historyDates). Default: dials, risk_factors, supplier_exposure."),
   detail: z.enum(["summary", "full"]).default("summary")
     .describe("summary = scores, bands, drivers and explanations; full = also every per-input term behind each category score."),
   maxRiskFactors: z.number().int().min(1).max(50).default(10)
     .describe("Max filing risk factors to return, most severe first."),
   maxEvents: z.number().int().min(1).max(40).default(10)
     .describe("Max recent company events to return, most severe first."),
+  historyDates: z.number().int().min(1).max(30).default(3)
+    .describe("With history: latest stored dates to return, oldest first, each with its change from the date before. Full detail supports at most six."),
 };
 
 export function registerGetCompanyRisk(server: McpServer): void {
@@ -116,7 +120,7 @@ export function registerGetCompanyRisk(server: McpServer): void {
       title: "Get company risk profile",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Bullrun's company risk read for one stock: a 0-100 composite risk score and six mechanism dials (market expectation, operating pressure, cash conversion, leverage & coverage, competitive position, concentration) with band (Contained/Normal/Elevated/Stretched/Acute), direction vs the prior reading, the driving input and a plain-English explanation; plus filing-derived risk factors (severity, mechanism, source filing), identified supplier concentration (share of cost base covered, HHI, sole-source count, top supplier share) and recent material events. Use for \"how risky is X\", \"what are the main risks for X\", \"is X's supply chain concentrated\", or before adding a stock to a portfolio. Pair with get_company_relationships for the named competitors/suppliers/customers behind the concentration dial. Bands describe measured strain, never a buy/sell view. Read-only.",
+        "Bullrun's company risk read for one stock: a 0-100 composite risk score and six mechanism dials (market expectation, operating pressure, cash conversion, leverage & coverage, competitive position, concentration) with band (Contained/Normal/Elevated/Stretched/Acute), direction vs the prior reading, the driving input and a plain-English explanation; plus filing-derived risk factors (severity, mechanism, source filing), identified supplier concentration (share of cost base covered, HHI, sole-source count, top supplier share) recent material events, and (include history) how the scores changed and which inputs moved them. Use for \"how risky is X\", \"how has X's risk changed\", \"what are the main risks for X\", \"is X's supply chain concentrated\", or before adding a stock to a portfolio. Pair with get_company_relationships for the named competitors/suppliers/customers behind the concentration dial. Bands describe measured strain, never a buy/sell view. Read-only.",
       inputSchema,
     },
     async (args) => {
@@ -136,7 +140,7 @@ export function registerGetCompanyRisk(server: McpServer): void {
 
         // Each module keeps its own failure: during a 429 burst one read can fail while
         // the others succeed, and a failed read is never evidence that nothing is stored.
-        const [previewRead, factorsRead, suppliersRead, eventsRead] = await Promise.all([
+        const [previewRead, factorsRead, suppliersRead, eventsRead, historyRead] = await Promise.all([
           include.has("dials") || include.has("headline")
             ? settle(bullrunGet<RiskPreview>(`${base}/risk-preview`))
             : Promise.resolve(NOT_REQUESTED),
@@ -149,6 +153,9 @@ export function registerGetCompanyRisk(server: McpServer): void {
           include.has("events")
             ? settle(bullrunGet<CompanyEvent[]>(`${base}/events`, { limit: 40 }))
             : Promise.resolve(NOT_REQUESTED),
+          include.has("history")
+            ? readCompanyRiskHistory({ ticker, limit: args.historyDates, detail: args.detail })
+            : Promise.resolve(null),
         ]);
         const preview = previewRead.data;
         const factors = factorsRead.data;
@@ -162,7 +169,10 @@ export function registerGetCompanyRisk(server: McpServer): void {
         ] as const) {
           if (include.has(module) && read.failure) failed.set(module, read.failure);
         }
-        if (failed.size === include.size) {
+        // The history reader answers in words; its text says whether nothing is stored or a read failed.
+        const history = historyRead?.structuredContent ?? null;
+        if (failed.size === include.size || (historyRead?.isError && !history && include.size === 1)) {
+          if (!failed.size && historyRead) return { isError: true, content: historyRead.content };
           const failure = [...failed.values()].includes("quota") ? "quota" : "unavailable";
           return { isError: true, content: [{ type: "text", text: `get_company_risk: ${failureText(`Risk data for ${ticker}`, failure)}` }] };
         }
@@ -191,6 +201,13 @@ export function registerGetCompanyRisk(server: McpServer): void {
               dials: (cluster.dials ?? []).map((d) => compactDial(d, withTerms)),
             };
           }
+        }
+
+        if (historyRead) {
+          modules.history = history && Array.isArray(history.history) && history.history.length
+            ? { returnedDates: history.returnedDates, dates: history.history } : null;
+          if (history && Array.isArray(history.warnings)) warnings.push(...history.warnings.filter((w): w is string => typeof w === "string"));
+          else if (!history) warnings.push(historyRead.content[0]?.text ?? "The risk history could not be loaded.");
         }
 
         if (include.has("headline")) {
@@ -278,7 +295,7 @@ export function registerGetCompanyRisk(server: McpServer): void {
         } else if (include.has("events")) {
           const rows = [...(events ?? [])].sort(bySeverityThenConfidence);
           const stories = foldDuplicateEvents(rows, identity?.company ?? null);
-          const shown = stories.slice(0, args.maxEvents);
+          const shown = leaveRoomForStories(stories, args.maxEvents);
           modules.events = shown.map(({ event: e, alsoReportedAs }) => ({
             type: e.eventType,
             headline: clip(e.headline, 240),

@@ -91,3 +91,17 @@ test('a failed call is filed as a limit, our fault or the caller\'s request', as
   assert.deepEqual(events.map(event => [event.outcome, event.failure]),
     [['error', 'caller'], ['throw', 'tool'], ['error', 'limit'], ['success', undefined]])
 })
+
+test('a price notice from the API is repeated once in the answer, refused or not', async t => {
+  const notice = 'Price data source and owner: Example Exchange.'
+  let status = 200
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json([], { status, headers: { 'X-Bullrun-Price-Notice': notice } }))
+  const read = () => recordMcpToolInvocation('get_stock_metrics', async () => {
+    await Promise.allSettled([bullrunGet('/api/prices/ZAGR'), bullrunGet('/api/prices/ZAGR')])
+    return { content: [{ type: 'text', text: '{}' }] }
+  }, async () => {})
+  for (status of [200, 403]) {
+    assert.deepEqual((await read()).content, [{ type: 'text', text: '{}' }, { type: 'text', text: notice }])
+  }
+})

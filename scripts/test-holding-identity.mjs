@@ -1,6 +1,6 @@
 // Matching ETF holdings as securities, not symbols. Every case is a real row shape
 // from prod (2026-10-19): Vanguard and iShares files carry local symbols and no ISIN,
-// Amundi/Xtrackers/SPDR carry ISINs and Bullrun-resolved symbols, Yahoo carries
+// Amundi/Xtrackers/SPDR carry ISINs and Bullrun-resolved symbols, one aggregator carries
 // exchange-qualified symbols and nothing else.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -78,14 +78,14 @@ test("renames and abbreviations match on symbol within one country", () => {
 });
 
 test("a depositary receipt matches the ordinary share by name", () => {
-  const yahoo = [row({ holdingSymbol: "ASML", holdingName: "ASML Holding NV ADR", source: "YAHOO_TOP_HOLDINGS" })];
-  const shared = overlap(yahoo, [vanguard("ASML", "ASML Holding NV", "NL")]);
+  const listed = [row({ holdingSymbol: "ASML", holdingName: "ASML Holding NV ADR", listingSymbols: true })];
+  const shared = overlap(listed, [vanguard("ASML", "ASML Holding NV", "NL")]);
   assert.equal(shared.length, 1);
 });
 
-test("a Yahoo US line does not meet a European company with the same symbol", () => {
-  const yahoo = [row({ holdingSymbol: "MRK", holdingName: "Merck & Co Inc", source: "YAHOO_TOP_HOLDINGS" })];
-  assert.deepEqual(overlap(yahoo, [vanguard("MRK", "Merck KGaA", "DE")]), []);
+test("a US line does not meet a European company with the same symbol", () => {
+  const listed = [row({ holdingSymbol: "MRK", holdingName: "Merck & Co Inc", listingSymbols: true })];
+  assert.deepEqual(overlap(listed, [vanguard("MRK", "Merck KGaA", "DE")]), []);
 });
 
 test("cash, currency and derivative lines are set aside", () => {
@@ -136,4 +136,29 @@ test("issuer sectors map onto Bullrun's sector names", () => {
   assert.equal(normalizeSector("Corporates"), "Corporates");
   assert.equal(normalizeSector("Unknown"), null);
   assert.equal(identify(row({ holdingSymbol: "X", holdingName: "Cash", holdingSector: "Cash and/or Derivatives" })).cash, true);
+});
+
+test("explicit share classes cannot collapse during aggregation or name fallback", () => {
+  const rows = [vanguard("GOOGL", "Alphabet Inc. Class A", "US", {weightPct:3}),
+    vanguard("GOOG", "Alphabet Inc. Class C", "US", {weightPct:2})];
+  const aggregated = aggregateHoldings(rows);
+  assert.equal(aggregated.matcher.entries.length, 2);
+  assert.deepEqual(overlap([rows[0]], [rows[1]]), []);
+  assert.equal(overlap([rows[0]], [vanguard("GOOGL", "ALPHABET CLASS A", "United States")]).length, 1);
+});
+
+test("strict security aggregation keeps symbol-distinct unlabelled share classes separate", () => {
+ const rows=[vanguard('GOOGL','Alphabet Inc','US',{weightPct:3}),vanguard('GOOG','Alphabet Inc','US',{weightPct:2})];
+ assert.equal(aggregateHoldings(rows,true).matcher.entries.length,2);
+ assert.equal(aggregateHoldings(rows).matcher.entries.length,1); // issuer-level portfolio compatibility
+});
+
+test("learned share-class metadata prevents a later conflicting class from aggregating", () => {
+ const rows=[vanguard('ABC','Example Inc','US',{weightPct:5}),
+   vanguard('ABC','Example Inc Class A','US',{weightPct:4}),
+   vanguard('ABC','Example Inc Class C','US',{weightPct:3})];
+ const {matcher}=aggregateHoldings(rows,true);
+ assert.equal(matcher.entries.length,2);
+ assert.equal(matcher.entries[0].identity.shareClass,'A');
+ assert.equal(matcher.entries[0].payload.weightPct,9);
 });

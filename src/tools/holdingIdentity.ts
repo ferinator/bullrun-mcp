@@ -23,18 +23,36 @@
  * Country and sector come from the provider's own row (issuer files carry both),
  * normalised to one vocabulary, before anything is looked up.
  */
-import type { EtfHolding } from "./etfData.js";
-
-/** Holding rows as /api/etfs/{ticker}/holdings returns them, provider fields included. */
-export type HoldingRow = EtfHolding;
+/**
+ * What this module reads of a holding row, as /api/etfs/{ticker}/holdings returns it. The
+ * fields are declared here rather than imported, so the file has no imports and the GUI
+ * builds it as it is (gui/src/lib/holdingIdentity.ts); both projects' EtfHolding fit it.
+ */
+export interface HoldingRow {
+  holdingSymbol: string | null;
+  holdingName: string | null;
+  weightPct: number | null;
+  /** The security's ISIN, where the provider gave one (ISIN-keyed files). */
+  holdingIsin?: string | null;
+  /** Provider's country for the security, unnormalised: an ISO code or an English/German name. */
+  holdingCountry?: string | null;
+  /** Provider's sector label, unnormalised (GICS, Morningstar or a bond-sector class). */
+  holdingSector?: string | null;
+  /** Provider's asset class, e.g. Equity, Cash, Futures. */
+  holdingAssetClass?: string | null;
+  /** Symbols name listings: a bare symbol is a US line, a suffix names the exchange. */
+  listingSymbols?: boolean;
+}
 
 /** Anything with a symbol and a name -- a holding row, or a portfolio position. */
-export type HoldingLike = Partial<Pick<EtfHolding,
-  "holdingSymbol" | "holdingName" | "holdingIsin" | "holdingCountry" | "holdingSector" | "holdingAssetClass" | "source">>;
+export type HoldingLike = Partial<Pick<HoldingRow,
+  "holdingSymbol" | "holdingName" | "holdingIsin" | "holdingCountry" | "holdingSector" | "holdingAssetClass" | "listingSymbols">>;
 
 export type MatchBasis = "isin" | "symbol+name" | "symbol+country" | "name";
 
 export interface HoldingIdentity {
+  /** Explicit provider share-class code; different classes are different securities. */
+  shareClass?: string | null;
   isin: string | null;
   /** Symbol with any exchange suffix and class separator normalised, leading zeros dropped. */
   baseSymbol: string | null;
@@ -52,11 +70,8 @@ export interface HoldingIdentity {
 
 const ISIN_PATTERN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
 
-/** Aggregator feeds whose symbols are exchange-qualified Yahoo-style tickers. */
-const AGGREGATOR_SOURCES = new Set(["YAHOO_TOP_HOLDINGS", "STOCKANALYSIS_HOLDINGS", "ALPHAVANTAGE_HOLDINGS"]);
-
 /**
- * Yahoo exchange suffix -> country of the listing, for venues where listings are
+ * Exchange suffix -> country of the listing, for venues where listings are
  * overwhelmingly home-market companies. German regional venues and LSE's
  * international order book are left out on purpose: they list foreign shares.
  */
@@ -99,7 +114,7 @@ const NAME_NOISE = new Set([
   "GBP", "GBX", "JPY", "HKD", "COMPANIES",
 ]);
 
-/** Issuer and Morningstar/GICS sector spellings -> Bullrun's (Yahoo) sector names. */
+/** Issuer and Morningstar/GICS sector spellings -> Bullrun's sector names. */
 const SECTOR_ALIASES: Record<string, string> = {
   "INFORMATION TECHNOLOGY": "Technology",
   "TECHNOLOGY": "Technology",
@@ -381,8 +396,8 @@ export function identify(row: HoldingLike): HoldingIdentity {
   const providerCountry = normalizeCountry(row.holdingCountry);
   let country = providerCountry;
   let countrySource: HoldingIdentity["countrySource"] = providerCountry ? "provider" : null;
-  if (!country && row.source && AGGREGATOR_SOURCES.has(row.source) && base) {
-    // Yahoo-style feeds: a bare symbol is a US line (unless it is a depositary
+  if (!country && row.listingSymbols && base) {
+    // Symbols that name listings: a bare symbol is a US line (unless it is a depositary
     // receipt, whose issuer is foreign); a suffix names the home exchange.
     const listing = suffix ? SUFFIX_COUNTRY[suffix] ?? null
       : /\b(ADR|ADS|GDR)\b/.test(upperName) ? null : "US";
@@ -397,6 +412,8 @@ export function identify(row: HoldingLike): HoldingIdentity {
     || DERIVATIVE_NAME.test(normalizeText(name))
     || (base != null && CURRENCY_CODES.has(base) && CURRENCY_NAME.test(normalizeText(name)));
   return {
+    shareClass: /\b(?:CLASS|CL|CLS)[\s.-]*([A-Z0-9]+)\b/.exec(upperName)?.[1]
+      ?? /\b([A-Z])$/.exec(upperName.trim())?.[1] ?? null,
     isin: validIsin(row.holdingIsin),
     baseSymbol: base,
     nameKey: normalizeName(name),
@@ -414,6 +431,7 @@ export interface Indexed<T> {
 
 /** Holdings indexed for {@link find}; one entry per distinct security. */
 export class HoldingMatcher<T> {
+  constructor(private readonly strictSecurity = false) {}
   readonly entries: Indexed<T>[] = [];
   private readonly byIsin = new Map<string, Indexed<T>>();
   private readonly bySymbol = new Map<string, Indexed<T>[]>();
@@ -421,6 +439,7 @@ export class HoldingMatcher<T> {
 
   find(identity: HoldingIdentity, exclude?: Set<Indexed<T>>): { entry: Indexed<T>; basis: MatchBasis } | null {
     const usable = (entry: Indexed<T>) => !exclude?.has(entry)
+      && !(entry.identity.shareClass && identity.shareClass && entry.identity.shareClass !== identity.shareClass)
       && !(entry.identity.isin && identity.isin && entry.identity.isin !== identity.isin);
     if (identity.isin) {
       const entry = this.byIsin.get(identity.isin);
@@ -440,6 +459,8 @@ export class HoldingMatcher<T> {
     }
     if (identity.nameKey) {
       for (const entry of this.byName.get(identity.nameKey) ?? []) {
+        if (this.strictSecurity && entry.identity.baseSymbol && identity.baseSymbol
+            && entry.identity.baseSymbol !== identity.baseSymbol) continue;
         if (usable(entry) && countriesCompatible(entry.identity.country, identity.country)) {
           return { entry, basis: "name" };
         }
@@ -462,6 +483,7 @@ export class HoldingMatcher<T> {
     if (!known.isin && other.isin) known.isin = other.isin;
     if (!known.baseSymbol && other.baseSymbol) known.baseSymbol = other.baseSymbol;
     if (!known.nameKey && other.nameKey) known.nameKey = other.nameKey;
+    if (!known.shareClass && other.shareClass) known.shareClass = other.shareClass;
     if ((!known.country || known.countrySource !== "provider") && other.countrySource === "provider") {
       known.country = other.country;
       known.countrySource = "provider";
@@ -494,16 +516,17 @@ export interface AggregatedHolding {
 }
 
 /**
- * One fund's holdings as distinct securities: lines of the same security are
- * summed (Alphabet A and C, a share listed twice), cash and derivative lines are
- * set aside.
+ * Aggregate provider rows, setting cash and derivatives aside. Default issuer mode
+ * retains portfolio look-through compatibility. strictSecurity (used for ETF
+ * overlap) prevents name-only merging of distinct provider symbols; explicit
+ * conflicting ISINs or share classes are never merged.
  */
-export function aggregateHoldings(rows: HoldingRow[]): {
+export function aggregateHoldings(rows: HoldingRow[], strictSecurity = false): {
   matcher: HoldingMatcher<AggregatedHolding>;
   cashWeightPct: number;
   cashRows: number;
 } {
-  const matcher = new HoldingMatcher<AggregatedHolding>();
+  const matcher = new HoldingMatcher<AggregatedHolding>(strictSecurity);
   let cashWeightPct = 0;
   let cashRows = 0;
   const ordered = [...rows].sort((a, b) => (b.weightPct ?? 0) - (a.weightPct ?? 0));

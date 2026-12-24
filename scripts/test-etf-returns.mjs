@@ -18,6 +18,7 @@ const prices = [bar("2025-10-01", 80), bar("2025-10-16", 100), bar("2026-10-16",
 let upstream;
 let registerCompareEtfs;
 let registerGetEtfFund;
+let registerGetEtfTimeseries;
 
 before(async () => {
   upstream = http.createServer((req, res) => {
@@ -48,6 +49,7 @@ before(async () => {
   process.env.BULLRUN_API_BASE = `http://127.0.0.1:${upstream.address().port}`;
   ({ registerCompareEtfs } = await import("../dist/tools/compareEtfs.js"));
   ({ registerGetEtfFund } = await import("../dist/tools/getEtfFund.js"));
+  ({ registerGetEtfTimeseries } = await import("../dist/tools/getEtfTimeseries.js"));
 });
 
 after(async () => {
@@ -59,6 +61,7 @@ async function withClient(run) {
   const server = new McpServer({ name: "etf-returns-test", version: "1" });
   registerCompareEtfs(server);
   registerGetEtfFund(server);
+  registerGetEtfTimeseries(server);
   const client = new Client({ name: "etf-returns-client", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -114,5 +117,19 @@ test("comparison explicitly warns when the return covers less than a year", asyn
     assert.equal(result.isError, undefined, JSON.stringify(result));
     assert.equal(result.structuredContent.rows[1].performanceWindowComplete, false);
     assert.ok(result.structuredContent.warnings.some(w => /less than 365 days/.test(w)));
+  });
+});
+
+test("ETF weekly and monthly price returns start from the first session's close, as the daily series does", async () => {
+  await withClient(async client => {
+    const series = async interval => {
+      const result = await client.callTool({ name: "get_etf_timeseries", arguments: { ticker: "GOLD.SW", series: ["price_return"], interval } });
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+      return result.structuredContent.series.price_return.map(row => [row.date, row.priceReturnPct]);
+    };
+    const daily = new Map(await series("daily"));
+    // October 2025 opened at the 80 close. From its last close, 100, the series read 0% and 10%.
+    assert.deepEqual(await series("monthly"), [["2025-10-16", 25], ["2026-10-16", 37.5]]);
+    for (const [date, pct] of await series("weekly")) assert.equal(pct, daily.get(date), date);
   });
 });

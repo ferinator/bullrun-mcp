@@ -5,6 +5,7 @@ import { requirePublicScope } from "../auth/scopes.js";
 import { failureText, NOT_REQUESTED, safe, settle } from "./stockIdentity.js";
 import { anchoredWindow, calculatePriceRisk, pricesAscending, roundMetric } from "./etfAnalytics.js";
 import { calculateEtfOverlap } from "./etfOverlap.js";
+import { priceAttribution } from "./stockPriceHistoryData.js";
 import {
   etfClassification,
   findExactEtf,
@@ -88,7 +89,7 @@ export function registerCompareEtfs(server: McpServer): void {
             findExactEtf(ticker),
             safe(bullrunGet<EtfProfile>(`/api/etfs/${enc}/profile`)),
             needsPrices ? safe(bullrunGet<EtfPrice[]>(`/api/prices/${enc}`, { limit })) : Promise.resolve(null),
-            needsHoldings ? settle(bullrunGet<EtfHolding[]>(`/api/etfs/${enc}/holdings`)) : Promise.resolve(NOT_REQUESTED),
+            needsHoldings ? settle(bullrunGet<EtfHolding[]>(`/api/etfs/${enc}/holdings`, { limit: 25000 })) : Promise.resolve(NOT_REQUESTED),
           ]);
           const window = anchoredWindow(pricesAscending(priceResult), args.performanceDays);
           return { ticker, identity, profile, prices: window.rows, windowComplete: window.complete,
@@ -109,6 +110,7 @@ export function registerCompareEtfs(server: McpServer): void {
             region: profile?.region ?? null,
             domicile: profile?.domicile ?? identity?.country ?? null,
           });
+          if (needsPrices) Object.assign(row, priceAttribution(prices));
           if (include.includes("market")) Object.assign(row, {
             exchange: identity?.exchange ?? null,
             tradingCurrency: identity?.currency ?? null,
@@ -156,17 +158,22 @@ export function registerCompareEtfs(server: McpServer): void {
           return row;
         });
 
-        const coverage = bundles.map(({ ticker, identity, profile, prices, holdings }) => ({
+        const coverage = bundles.map(({ ticker, identity, profile, prices, holdings, holdingsFailure }) => ({
           ticker,
           identityAvailable: identity != null,
           profileAvailable: profile != null,
+          pricesRequested: needsPrices,
           priceRows: prices.length,
+          holdingsRequested: needsHoldings,
+          holdingsLoaded: needsHoldings && !holdingsFailure,
           holdingRows: holdings.length,
           sourceUpdatedAt: profile?.sourceUpdatedAt ?? null,
         }));
         const warnings = [
           "Performance and risk use close-price returns, not distribution-adjusted total returns.",
         ];
+        const delayNotice = priceAttribution(bundles.flatMap((bundle) => bundle.prices)).priceDelayNotice;
+        if (delayNotice) warnings.unshift(delayNotice);
         if (unresolved.length) {
           warnings.unshift(`${unresolved.join(", ")} did not match any Bullrun ETF listing (found=false; its fields are empty, not zero). Check the ticker with search_etfs.`);
         }

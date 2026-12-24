@@ -31,7 +31,7 @@ export function registerGetCompanyDataCoverage(server: McpServer): void {
       let data = await read(ticker);
       if (!data) {
         // The manifest matches stored tickers exactly. Only a miss pays for resolving a bare
-        // code (6324 -> 6324.T), a Yahoo suffix or a retired ticker.
+        // code (6324 -> 6324.T), a market suffix or a retired ticker.
         const resolution = await resolveStockTicker(ticker);
         const resolved = resolution.ticker?.toUpperCase();
         if (!resolved) return { isError: true, content: [{ type: "text", text: tickerNotFoundText(rawTicker, resolution) }] };

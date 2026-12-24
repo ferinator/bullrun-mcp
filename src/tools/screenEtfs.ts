@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunPost } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
+import { strictRule } from "./strictInput.js";
 import { fractionToPct, toolResult } from "./etfData.js";
 import { roundMetric } from "./etfAnalytics.js";
 
@@ -102,11 +103,22 @@ interface EtfScreenRow {
   currencyHedged?: boolean | null;
 }
 
+/** What a row is worth in US dollars (EtfUsdAmounts). The size is the whole fund's, not the listing's. */
+interface EtfUsdAmounts {
+  totalAssetsUsd?: number | null;
+  sizeBasis?: "STORED" | "STORED_CURRENCY_ASSUMED" | "HOLDINGS_VALUE" | null;
+  sizeAsOf?: string | null;
+  avgTurnover90dUsd?: number | null;
+}
+
 interface EtfScreenResponse {
   rows: EtfScreenRow[];
   evaluatedCount: number;
   matchCount: number;
   truncated: boolean;
+  /** By ticker. Missing from an API that does not know amounts=usd yet. */
+  usd?: Record<string, EtfUsdAmounts> | null;
+  fundsWithoutSize?: number | null;
 }
 
 const inputSchema = {
@@ -142,7 +154,7 @@ const inputSchema = {
     .describe("INCLUDES keeps funds holding the constituent. EXCLUDES keeps only funds with a holdings snapshot that confirms absence — funds with no snapshot are dropped, never assumed clean."),
   holdingMinWeightPct: z.number().min(0).max(100).optional()
     .describe("Minimum constituent weight in percentage points for holdingSearch to count as a match."),
-  rules: z.array(z.object({
+  rules: z.array(strictRule({
     metric: z.enum(SCREEN_METRICS).describe("Numeric metric to filter on."),
     operator: z.enum(OPERATORS).default(">=")
       .describe("Comparison operator. Use '..' for an inclusive between range with valueMax."),
@@ -155,11 +167,11 @@ const inputSchema = {
     groupId: z.number().int().min(1).default(1)
       .describe("Rules with the same groupId are ANDed; different groups are ORed."),
   })).default([])
-    .describe("Numeric rules. A fund with no value for a ruled metric never matches that rule."),
+    .describe("Numeric rules. A fund with no value for a ruled metric never matches that rule. totalAssets and avgTurnover90d are compared in US dollars."),
   includeSecondary: z.boolean().default(false)
     .describe("Return every venue listing as its own row. Default false: one row per FUND (by fund ISIN), showing its most liquid listing with the others under otherListings. Use exchange/currency to choose the venue, e.g. exchange \"SW\" for the SIX line."),
   sortBy: z.enum(SORT_KEYS).default("totalAssets")
-    .describe("Sort field applied to the returned rows."),
+    .describe("Sort field, applied to every match before the limit. totalAssets and avgTurnover90d are ranked in US dollars."),
   order: z.enum(["desc", "asc"]).default("desc")
     .describe("Sort direction. Nulls always sort last regardless of direction."),
   limit: z.number().int().min(1).max(100).default(25)
@@ -175,7 +187,7 @@ const outputSchema = {
   warnings: z.array(z.string()),
 };
 
-function project(row: EtfScreenRow): Record<string, unknown> {
+function project(row: EtfScreenRow, usd: EtfUsdAmounts | undefined): Record<string, unknown> {
   return {
     ticker: row.ticker,
     name: row.company ?? null,
@@ -198,6 +210,9 @@ function project(row: EtfScreenRow): Record<string, unknown> {
     currencyHedged: row.currencyHedged ?? null,
     expenseRatioPct: fractionToPct(row.expenseRatio),
     yieldTtmPct: fractionToPct(row.yieldTtm),
+    totalAssetsUsd: usd?.totalAssetsUsd ?? null,
+    ...(usd?.sizeBasis ? { sizeBasis: usd.sizeBasis } : {}),
+    ...(usd?.sizeAsOf ? { sizeAsOf: usd.sizeAsOf } : {}),
     totalAssets: row.totalAssets ?? null,
     nav: row.nav ?? null,
     holdingsCount: row.holdingsCount ?? null,
@@ -210,6 +225,7 @@ function project(row: EtfScreenRow): Record<string, unknown> {
     returnYtdPct: roundMetric(row.returnYtdPct ?? null, 4),
     volatility1yPct: roundMetric(row.volatility1yPct ?? null, 4),
     avgVolume90d: row.avgVolume90d ?? null,
+    avgTurnover90dUsd: usd?.avgTurnover90dUsd ?? null,
     avgTurnover90d: row.avgTurnover90d ?? null,
     isPrimaryListing: row.primaryTicker == null,
   };
@@ -234,7 +250,7 @@ function collapseVenues(rows: Array<Record<string, unknown>>): Array<Record<stri
     if (group) group.push(row);
     else byFund.set(key, [row]);
   }
-  const liquidity = (row: Record<string, unknown>) => Number(row.avgTurnover90d ?? -1);
+  const liquidity = (row: Record<string, unknown>) => Number(row.avgTurnover90dUsd ?? row.avgTurnover90d ?? -1);
   return [...byFund.values()].map((group) => {
     const ordered = [...group].sort((a, b) => liquidity(b) - liquidity(a)
       || Number(b.isPrimaryListing) - Number(a.isPrimaryListing)
@@ -248,8 +264,10 @@ function collapseVenues(rows: Array<Record<string, unknown>>): Array<Record<stri
   });
 }
 
-function sortValue(row: Record<string, unknown>, key: SortKey): unknown {
+function sortValue(row: Record<string, unknown>, key: SortKey, inUsd: boolean): unknown {
   if (key === "name") return row.name;
+  if (inUsd && key === "totalAssets") return row.totalAssetsUsd;
+  if (inUsd && key === "avgTurnover90d") return row.avgTurnover90dUsd;
   return row[key];
 }
 
@@ -273,7 +291,7 @@ export function registerScreenEtfs(server: McpServer): void {
       title: "Screen ETFs",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Screen the WHOLE ETF universe by numeric rules and fund attributes in one pass — expense ratio, AUM, yield, trailing returns, volatility, liquidity, top-10 concentration, fund age and holdings count — combined with issuer, index, domicile, UCITS status, distribution policy, currency hedging and constituent look-through (holdingSearch finds funds by what they hold). Prefer this over search_etfs for any \"cheapest / largest / best performing / most liquid\" question: search_etfs only filters a bounded candidate scan, while this evaluates the full universe and reports evaluatedCount and matchCount. Percentages are percentage points. This full-universe screen is an expensive read, and request limits depend on your connection and plan. Build one precise screen to conserve your allowance. Read-only.",
+        "Screen the WHOLE ETF universe by numeric rules and fund attributes in one pass — expense ratio, AUM, yield, trailing returns, volatility, liquidity, top-10 concentration, fund age and holdings count — combined with issuer, index, domicile, UCITS status, distribution policy, currency hedging and constituent look-through (holdingSearch finds funds by what they hold). Prefer this over search_etfs for any \"cheapest / largest / best performing / most liquid\" question: search_etfs only filters a bounded candidate scan, while this evaluates the full universe and reports evaluatedCount and matchCount. Fund sizes are ranked in US dollars (totalAssetsUsd). Percentages are percentage points. This full-universe screen is an expensive read, and request limits depend on your connection and plan. Build one precise screen to conserve your allowance. Read-only.",
       inputSchema,
       outputSchema,
     },
@@ -312,23 +330,28 @@ export function registerScreenEtfs(server: McpServer): void {
               unit: rule.unit,
               groupId: rule.groupId,
             })),
+            sortBy: args.sortBy,
+            order: args.order,
+            amounts: "usd",
           },
           SCREENER_TIMEOUT_MS,
         );
 
-        const listings = (response.rows ?? []).map(project);
+        const inUsd = response.usd != null;
+        const listings = (response.rows ?? []).map(row => project(row, response.usd?.[row.ticker]));
         const projected = args.includeSecondary ? listings : collapseVenues(listings);
         projected.sort((a, b) => nullableCompare(
-          sortValue(a, args.sortBy),
-          sortValue(b, args.sortBy),
+          sortValue(a, args.sortBy, inUsd),
+          sortValue(b, args.sortBy, inUsd),
           args.order,
         ));
         const results = projected.slice(0, args.limit);
 
         const warnings: string[] = [];
         if (response.truncated) {
-          warnings.push(
-            `Upstream returned a capped result page (${response.rows?.length ?? 0} of ${response.matchCount} matches); the sort was applied to that page, so it is not guaranteed to be the global top ${args.limit}. Narrow the filters for an exact ranking.`,
+          warnings.push(inUsd
+            ? `${response.matchCount} listings matched; the first ${response.rows?.length ?? 0} in the requested order were read, so the top ${args.limit} is complete but venue lists under otherListings may not be.`
+            : `Upstream returned a capped result page (${response.rows?.length ?? 0} of ${response.matchCount} matches); the sort was applied to that page, so it is not guaranteed to be the global top ${args.limit}. Narrow the filters for an exact ranking.`,
           );
         }
         if (args.rules.length > 0) {
@@ -342,7 +365,13 @@ export function registerScreenEtfs(server: McpServer): void {
           );
         }
         if (args.rules.some((rule) => rule.metric === "totalAssets") || args.sortBy === "totalAssets") {
-          warnings.push("AUM is reported in the fund's own currency; cross-domicile AUM comparisons are not FX-normalized.");
+          if (!inUsd) warnings.push("AUM is reported in the fund's own currency; cross-domicile AUM comparisons are not FX-normalized.");
+          else {
+            warnings.push("Sizes are compared in totalAssetsUsd, one figure per fund across its listings. totalAssets is the stored figure in the fund's own currency, which is not named.");
+            if (response.fundsWithoutSize) warnings.push(`${response.fundsWithoutSize} matching funds have no known size, among them currency-hedged share classes of large funds. They come last and could be larger than funds shown above them.`);
+            if (results.some(row => row.sizeBasis === "HOLDINGS_VALUE")) warnings.push("sizeBasis HOLDINGS_VALUE: no size is stored for the fund, so it is the total value of the issuer's complete holdings file on sizeAsOf, which covers all share classes of the fund.");
+            if (results.some(row => row.sizeBasis === "STORED_CURRENCY_ASSUMED")) warnings.push("sizeBasis STORED_CURRENCY_ASSUMED: the currency of the stored size could not be confirmed, so it was read as US dollars (UCITS funds) or the trading currency.");
+          }
         }
 
         return toolResult({

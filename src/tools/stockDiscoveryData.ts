@@ -23,6 +23,20 @@ export function sameText(a: unknown, b: unknown): boolean {
   return left != null && right != null && left.toUpperCase() === right.toUpperCase();
 }
 
+/**
+ * A classification label without case, spaces or punctuation. Vendors spell one industry
+ * "Software - Application" and "Software-Application"; both read "softwareapplication".
+ * The same rule as StockPeerRanking.labelKey in the API, which matches peers this way.
+ */
+export function classificationKey(value: unknown): string | null {
+  return cleanText(value, 220)?.toLowerCase().replace(/[^a-z0-9]+/g, "") || null;
+}
+
+export function sameClassification(a: unknown, b: unknown): boolean {
+  const left = classificationKey(a);
+  return left != null && left === classificationKey(b);
+}
+
 /** Read only fields consumed by discovery. Reject rows without a listing identity. */
 export function discoveryRows(value: unknown): DiscoveryStock[] {
   if (!Array.isArray(value)) throw new Error("Invalid instrument search response");
@@ -43,7 +57,7 @@ export function discoveryIdentity(row: DiscoveryStock) {
 }
 
 // Existing Bullrun exchange codes and their MIC equivalents, also used by the
-// repository's Yahoo-symbol mapping. A suffix constrains a venue; it never
+// repository's market-symbol mapping. A suffix constrains a venue; it never
 // authorizes blindly dropping every dot-delimited component of a ticker.
 const VENUES: Record<string, string[]> = {
   NASDAQ: ["NASDAQ", "XNAS"], NYSE: ["NYSE", "XNYS"],
@@ -70,7 +84,7 @@ export function exchangeMatches(actual: unknown, requested: string): boolean {
   return accepted.some(exchange => sameText(actual, exchange));
 }
 
-export function yahooAlternative(query: string): { root: string; suffix: string; venues: string[]; searches: string[] } | null {
+export function suffixAlternative(query: string): { root: string; suffix: string; venues: string[]; searches: string[] } | null {
   const match = /^(.+)\.([A-Z]{1,3})$/.exec(query.toUpperCase());
   if (!match || !VENUES[match[2]] || ["NASDAQ", "NYSE"].includes(match[2])) return null;
   const root = match[1];
@@ -99,13 +113,24 @@ export function validIsin(value: string): boolean {
   return sum % 10 === 0;
 }
 
-function issuerName(value: unknown): string | null {
-  const name = cleanText(value, 220)?.toUpperCase()
+// Trailing words that name the legal form or the share line, never the issuer. Peers ranked
+// by size put an issuer's lines side by side, so these are what separated them: Honda Motor
+// and Honda Motor Co Ltd, Taiwan Semiconductor Manufacturing (Company Limited), Volkswagen AG
+// and VOLKSWAGEN AG VZ ADR1/10, Porsche Automobil Holding SE and its Pfd. line. Only trailing
+// words go: "Preferred Bank" keeps its name.
+const ISSUER_NAME_TAIL = new RegExp("(?:\\s+(?:INCORPORATED|INC|CORPORATION|CORP|COMPANY|CO|LIMITED|LTD|PLC"
+  + "|AKTIENGESELLSCHAFT|AG|KGAA|SA|S A|NV|N V|SE|AB|ASA|OYJ|SPA|S P A"
+  + "|PFD|PREF|PREFERRED|VZ|(?:SPONSORED\\s+|UNSPONSORED\\s+)?ADRS?\\d*(?:\\s+\\d+)?))+$");
+
+/** The issuer behind a listing's label, without accents: "Nestlé S.A" and "Nestle S.A." are one. */
+export function issuerName(value: unknown): string | null {
+  const name = cleanText(value, 220)?.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase()
     .replace(/\bCLASS\s+[A-Z0-9]+\b/g, "")
     .replace(/\b(?:ORDINARY|COMMON)\s+(?:SHARES?|STOCK)\b/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+    .replace(/^THE\s+/, "");
   if (!name) return null;
-  return name.replace(/(?:\s+(?:INCORPORATED|INC|CORPORATION|CORP|LIMITED|LTD|PLC|AG|SA|NV|SE|AB))+$/, "").trim() || null;
+  return name.replace(ISSUER_NAME_TAIL, "").trim() || null;
 }
 
 /** Conservative best-effort issuer deduplication; missing identifiers stay unknown. */

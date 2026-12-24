@@ -58,6 +58,8 @@ export interface McpReadCount {
   capacity?: McpCapacityNotice;
   /** Bullrun was busy: a screen found no free slot (screenGate.ts) or bullrun-api answered 503 server_busy. */
   busy?: boolean;
+  /** What bullrun-api asked to have said beside its prices: a source's credit, or why they are missing. */
+  priceNotice?: string;
   /** A bullrun-api request got no usable answer: unreachable, timed out, past its deadline, another 5xx or bad JSON. */
   upstreamFailed?: boolean;
 }

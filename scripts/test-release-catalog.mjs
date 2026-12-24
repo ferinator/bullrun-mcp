@@ -32,11 +32,12 @@ test("release metadata, directory stdio and hosted factory expose the same catal
     const directoryTools = (await directoryClient.listTools()).tools.map(tool => tool.name).sort();
     assert.deepEqual(directoryTools, hostedTools);
     assert.equal(new Set(hostedTools).size, hostedTools.length);
-    assert.equal(hostedTools.length, 48);
+    assert.equal(hostedTools.length, 49);
     for (const name of ["screen_stock_presets", "analyze_etf_overlap", "analyze_portfolio_fit", "query_etfs"]) {
       assert.equal(hostedTools.includes(name), false, `${name} belongs only to the legacy catalog`);
     }
-    for (const name of ["search_stocks", "screen_stocks", "find_stock_peers", "get_stock_price_history", "get_company_news", "get_company_data_coverage", "compare_stocks"]) {
+    for (const name of ["search_stocks", "screen_stocks", "find_stock_peers", "get_stock_price_history", "get_company_news", "get_company_data_coverage", "compare_stocks",
+      "get_dividend_history", "get_insider_trades", "get_stock_etf_holders", "analyze_basket"]) {
       assert.ok(hostedTools.includes(name), `${name} is missing from the release`);
     }
     const readme = await readFile(new URL("PUBLIC_README.md", root), "utf8")
@@ -84,9 +85,9 @@ test("every tool in every catalog states all three annotation hints as booleans"
 
 test("legacy aliases are opt-in and research catalogs keep personal tools excluded", async () => {
   for (const [options, expectedCount] of [
-    [{ legacyTools: true }, 52],
-    [{ researchOnly: true }, 39],
-    [{ researchOnly: true, legacyTools: true }, 42],
+    [{ legacyTools: true }, 53],
+    [{ researchOnly: true }, 40],
+    [{ researchOnly: true, legacyTools: true }, 43],
   ]) {
     const server = createMcpServer(options);
     const client = new Client({ name: "catalog-boundaries", version: "1.0.0" });

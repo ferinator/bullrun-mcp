@@ -120,6 +120,9 @@ test("the SDK advertises opt-in overlap while default comparison keeps its respo
     assert.equal(result.rows[0].expenseRatioPct, 0.2);
     assert.equal(result.rows[0].latestPrice, 100);
     assert.equal(result.rows[0].holdingsComplete, undefined);
+    assert.equal(result.coverage[0].holdingsRequested, false);
+    assert.equal(result.coverage[0].holdingsLoaded, false);
+    assert.equal(result.coverage[0].pricesRequested, true);
     assert.equal(requests.length, 6, "two identities, two profiles and two prices remain the default");
     assert.equal(countPath("/holdings"), 0);
     assert.equal(priceCalls(), 2);
@@ -132,6 +135,7 @@ test("holdings summaries do not automatically run overlap", async () => {
     assert.equal(Object.hasOwn(result, "overlap"), false);
     assert.equal(result.rows[0].holdingsComplete, true);
     assert.equal(countPath("/holdings"), 2);
+    assert.ok(requests.filter(url => url.pathname.endsWith('/holdings')).every(url => url.searchParams.get('limit') === '25000'), 'comparison requests the API snapshot cap, not the 2500-row display default');
     assert.equal(priceCalls(), 0);
   });
 });
@@ -142,6 +146,9 @@ test("overlap-only matches shared ISINs across symbols, excludes cash/derivative
     const { overlap } = result;
     const [pair] = overlap.pairs;
     assert.deepEqual(result.tickers, ["AAA", "BBB"]);
+    assert.equal(result.coverage[0].holdingsRequested, true);
+    assert.equal(result.coverage[0].holdingsLoaded, true);
+    assert.equal(result.coverage[0].pricesRequested, false);
     assert.equal(pair.available, true);
     assert.equal(pair.sharedHoldings, 2);
     assert.equal(pair.weightedOverlapPct, 70, "topSharedLimit does not truncate the calculation");
@@ -238,7 +245,7 @@ test("two stored snapshots with no shared securities still report a measured zer
     assert.equal(pair.sharedHoldings, 0);
     assert.equal(pair.weightedOverlapPct, 0);
     assert.equal(result.overlap.coverage[1].isComplete, true);
-    assert.equal(result.overlap.warnings.length, 0);
+    assert.deepEqual(result.overlap.warnings, ["Holdings snapshots have different observation dates; weights do not describe a common-date portfolio comparison."]);
   });
 });
 
@@ -250,6 +257,7 @@ test("legacy overlap wrapper retains its output layout and numeric compatibility
     assert.equal(result.structuredContent.coverage[0].asOfDate, "2026-10-15");
     assert.match(result.structuredContent.methodology.holdingMatch, /isin/);
     assert.equal(requests.length, 4, "legacy wrapper still reads only holdings and profiles");
+    assert.ok(requests.filter(url => url.pathname.endsWith('/holdings')).every(url => url.searchParams.get('limit') === '25000'));
     mode = "missing";
     result = await client.callTool({ name: "analyze_etf_overlap", arguments: { tickers: ["AAA", "BBB"] } });
     assert.equal(result.structuredContent.pairs[0].weightedOverlapPct, 0);

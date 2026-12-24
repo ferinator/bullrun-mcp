@@ -10,7 +10,7 @@ interface OperatingKpi {
   fiscalQuarter: number;
   periodCode?: string | null;
   metricKey: string;
-  source: string;
+  source: string | null;
   metricLabel: string | null;
   metricCategory: string | null;
   metricValue: number | null;

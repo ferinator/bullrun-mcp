@@ -4,7 +4,7 @@
 // required to fold reports with different headlines or classifications.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foldDuplicateEvents } from "../dist/tools/eventFolding.js";
+import { foldDuplicateEvents, leaveRoomForStories } from "../dist/tools/eventFolding.js";
 
 const at = "2026-08-31T12:47:00Z";
 const ev = (eventType, headline, summary, discoveredAt = at) =>
@@ -57,14 +57,14 @@ test("reports found in different crawls are not folded", () => {
   assert.equal(folded.length, 2);
 });
 
-// Production events 579–581, diagnosed on 2026-10-20. Yahoo names Cybercab only
+// Production events 579–581, diagnosed on 2026-10-20. One outlet names Cybercab only
 // in its summary; Ars has a different eventType from the two other outlets.
 const cybercab = [
   {
     id: 579, eventType: "REGULATORY_LEGAL",
     headline: "Federal Regulators Open Investigation After Tesla Launches Car With No Steering Wheel",
     summary: "Context on the broader regulatory backdrop is covered in our companion piece, Tesla Falls 3% as Cybercab Launch Leaves Deployment Questions Unanswered, according to 24/7 Wall St.. Tesla also has at least two other active NHTSA investigations into its self-driving systems, covering at least nine documented crashes including a fatal pedestrian collision, plus scrutiny over allegedly slow crash reporting.",
-    sourceUrl: "https://finance.yahoo.com/technology/articles/federal-regulators-open-investigation-tesla-142100471.html",
+    sourceUrl: "https://news.example.com/technology/articles/federal-regulators-open-investigation-tesla-142100471.html",
     discoveredAt: "2026-09-06T14:17:56.801406+02:00", publishedAt: null, severity: "WATCH",
   },
   {
@@ -235,4 +235,23 @@ test("a shared subject and non-investigation kind do not merge independent actio
   for (const pair of pairs) {
     assert.equal(foldDuplicateEvents(pair, "Tesla, Inc.").length, 2, pair.map((e) => e.headline).join(" / "));
   }
+});
+
+const story = (headline, sourceType, severity = "INFO") => ({ event: { headline, sourceType, severity }, alsoReportedAs: [] });
+const headlines = (rows) => rows.map(({ event }) => event.headline);
+
+test("routine filings take a third of the list while stories want the room", () => {
+  const filings = ["f1", "f2", "f3", "f4", "f5"].map((name) => story(name, "SEC_FILING"));
+  const press = ["p1", "p2", "p3", "p4", "p5"].map((name) => story(name, "WEB_SEARCH"));
+  assert.deepEqual(headlines(leaveRoomForStories([...filings, ...press], 6)), ["f1", "f2", "p1", "p2", "p3", "p4"]);
+});
+
+test("filings fill the room stories leave, and a serious one is not routine", () => {
+  const filings = ["f1", "f2", "f3", "f4"].map((name) => story(name, "SEC_FILING"));
+  assert.deepEqual(headlines(leaveRoomForStories([...filings, story("p1", "WEB_SEARCH")], 4)), ["f1", "f2", "f3", "p1"]);
+  const serious = [story("delisting", "SEC_FILING", "HIGH"), story("auditor", "SEC_FILING", "WATCH")];
+  assert.deepEqual(
+    headlines(leaveRoomForStories([...serious, ...filings, story("p1", "WEB_SEARCH"), story("p2", "WEB_SEARCH")], 6)),
+    ["delisting", "auditor", "f1", "f2", "p1", "p2"],
+  );
 });

@@ -258,6 +258,7 @@ function countRead(res: Response): void {
   reads.apiCalls++;
   // bullrun-api names the pool when it charged this request, including on a 404 after the charge.
   if (res.headers.get("X-Bullrun-Quota-Category")) reads.meteredReads++;
+  reads.priceNotice ??= res.headers.get("X-Bullrun-Price-Notice") ?? undefined;
 }
 
 /**

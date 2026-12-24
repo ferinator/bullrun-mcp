@@ -82,9 +82,9 @@ function shiftDate(date: string, months: number): string {
 
 const inputSchema = {
   code: z.string().min(1).optional()
-    .describe("Exact series code from another tool's historyCode field (e.g. \"CNBC_US10Y\", \"BIS_CBPOL_US\", \"UNEMPLOYMENT:Germany\", \"YAHOO_GSPC\")."),
+    .describe("Exact series code from another tool's historyCode field (e.g. \"BIS_CBPOL_US\", \"UNEMPLOYMENT:Germany\")."),
   instrument: z.string().min(1).optional()
-    .describe("Or a market name: an index (\"S&P 500\", \"DAX\", \"Nikkei 225\"), commodity (\"Brent\", \"Gold\"), FX pair (\"EUR/USD\"), central bank (\"Fed\", \"ECB\", \"BoE\"), 10Y yield (\"Germany 10Y\", \"US 10Y\"), or headline series (\"VIX\", \"DXY\", \"2s10s\", \"global inflation\")."),
+    .describe("Or a market name: an index (\"S&P 500\", \"DAX\", \"Nikkei 225\"), commodity (\"Brent\", \"Gold\"), FX pair (\"EUR/USD\"), central bank (\"Fed\", \"ECB\", \"BoE\"), 10Y yield (\"Germany 10Y\", \"US 10Y\"), or headline series (\"VIX\", \"dollar index\", \"2s10s\", \"global inflation\")."),
   indicator: z.enum(INDICATOR_KEYS).optional()
     .describe("Or a per-country macro indicator, together with country (same keys as get_macro_indicators)."),
   country: z.string().optional().describe("Country for indicator, e.g. \"Japan\"."),
@@ -103,7 +103,7 @@ export function registerGetMacroHistory(server: McpServer): void {
       title: "Get macro / market history",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Historical time series behind the Global Markets dashboard, often decades long: equity indices, central-bank policy rates, 10-year government bond yields, FX rates, oil/gas/gold/copper, VIX, DXY, the US 2s10s curve, and per-country macro indicators (GDP growth, inflation, unemployment, house prices, credit gap, debt, confidence, macro stress). Address a series by historyCode (from get_global_markets_overview, get_country_macro or get_macro_indicators), by instrument name (\"Fed\", \"Brent\", \"Germany 10Y\", \"S&P 500\"), or by indicator + country. Returns summary statistics (latest, change over 1M/3M/1Y/5Y, range, where the latest sits in the window) plus resampled points. Use for \"how have rates moved since 2022\", \"plot Brent over 10 years\", \"is German unemployment rising\". Read-only.",
+        "Historical time series behind the Global Markets dashboard, often decades long: equity indices, central-bank policy rates, 10-year government bond yields, FX rates, oil/gas/gold/copper, VIX, the broad dollar index, the US 2s10s curve, and per-country macro indicators (GDP growth, inflation, unemployment, house prices, credit gap, debt, confidence, macro stress). Address a series by historyCode (from get_global_markets_overview, get_country_macro or get_macro_indicators), by instrument name (\"Fed\", \"Brent\", \"Germany 10Y\", \"S&P 500\"), or by indicator + country. Returns summary statistics (latest, change over 1M/3M/1Y/5Y, range, where the latest sits in the window) plus resampled points. Use for \"how have rates moved since 2022\", \"plot Brent over 10 years\", \"is German unemployment rising\". Read-only.",
       inputSchema,
     },
     async (args) => {
@@ -133,6 +133,8 @@ export function registerGetMacroHistory(server: McpServer): void {
         }
 
         const series = await bullrunGet<HistorySeries>("/api/markets/history", { code });
+        // An old series code still answers. The reply and its link carry the current one.
+        code = series.code ?? code;
         const all: Point[] = (series.points ?? [])
           .filter((p): p is Point => p.value != null && Number.isFinite(p.value))
           .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));

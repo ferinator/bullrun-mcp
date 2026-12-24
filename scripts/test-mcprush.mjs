@@ -186,8 +186,8 @@ test('modern and compatibility HTTP catalogs have isolated sessions and preserve
   const legacyList = await rpc('tools/list', undefined, { ...legacy, sessionId: legacySession })
   const modernNames = modernList.body.result.tools.map(tool => tool.name)
   const legacyNames = legacyList.body.result.tools.map(tool => tool.name)
-  assert.equal(modernNames.length, 48)
-  assert.equal(legacyNames.length, 52)
+  assert.equal(modernNames.length, 49)
+  assert.equal(legacyNames.length, 53)
   const before = calls.length
   for (const name of ['query_etfs', 'screen_stock_presets', 'analyze_etf_overlap', 'analyze_portfolio_fit']) {
     assert.equal(modernNames.includes(name), false)
@@ -216,7 +216,7 @@ test('modern and compatibility HTTP catalogs have isolated sessions and preserve
   assert.equal(trailing.status, 200, trailing.text)
   const upper = await rpc('tools/list', undefined, { ...legacy, route: '/LEGACY/MCP', sessionId: legacySession })
   assert.equal(upper.status, 200, upper.text)
-  assert.equal(upper.body.result.tools.length, 52)
+  assert.equal(upper.body.result.tools.length, 53)
   assert.equal((await rpc('ping', undefined, { ...legacy, route: '/LEGACY/MCP', sessionId: modernSession })).status, 404)
 })
 
@@ -421,7 +421,8 @@ test('new calendar, relationship, history and coverage research tools keep signe
     ['get_company_risk_history', {ticker:'AAPL'}],
     ['get_company_data_coverage', {ticker:'AAPL'}],
   ]) {
-    assert.ok(list.body.result.tools.some(tool => tool.name === name && tool.annotations?.readOnlyHint))
+    // The history tool is merged into get_company_risk: callable, no longer listed.
+    assert.equal(list.body.result.tools.some(tool => tool.name === name && tool.annotations?.readOnlyHint), name !== 'get_company_risk_history')
     const response = await callTool(name, args)
     assert.equal(response.status, 200, response.text)
     assert.equal(response.body.result.isError, undefined, response.text)

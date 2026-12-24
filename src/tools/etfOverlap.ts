@@ -22,7 +22,7 @@ interface SharedRow {
 
 /** Calculate from complete stored snapshots, never a page or a top-holdings summary. */
 export function calculateEtfOverlap(snapshots: OverlapSnapshot[], topSharedLimit: number) {
-  const bundles = snapshots.map((snapshot) => ({ ...snapshot, ...aggregateHoldings(snapshot.holdings) }));
+  const bundles = snapshots.map((snapshot) => ({ ...snapshot, ...aggregateHoldings(snapshot.holdings, true) }));
   const coverage = bundles.map(({ ticker, holdings, profile, matcher, cashWeightPct, holdingsFailure }) => {
     const coveredWeightPct = holdings.reduce((sum, row) => sum + (row.weightPct ?? 0), 0);
     const reported = profile?.holdingsCount ?? null;
@@ -105,11 +105,13 @@ export function calculateEtfOverlap(snapshots: OverlapSnapshot[], topSharedLimit
     warnings.push(`No stored holdings for ${empty.join(", ")}; overlap with ${empty.length === 1 ? "it" : "them"} cannot be measured (available=false), not measured as zero.`);
   }
   if (pairs.some((pair) => Number((pair.matchedOn as Record<string, number>).name ?? 0) > 0)) {
-    warnings.push("Some shared rows matched on company name alone (matchedOn=name), typically a depositary receipt against the ordinary share or two share classes of one company. They are the same issuer, not necessarily the same security.");
+    warnings.push("Some shared rows matched on normalized name with missing identifiers (matchedOn=name). Their security identity remains unverified; conflicting known ISINs, share classes or distinct known symbols are excluded.");
   }
+  const dates = new Set(coverage.map(row => row.asOfDate).filter(Boolean));
+  if (dates.size > 1) warnings.push("Holdings snapshots have different observation dates; weights do not describe a common-date portfolio comparison.");
   return {
     methodology: {
-      holdingMatch: "isin, else same symbol with agreeing names and compatible countries, else same normalized name within a compatible country",
+      holdingMatch: "isin, else same symbol with agreeing names and compatible countries, else same normalized name within a compatible country when at least one symbol is absent",
       weightedOverlapPct: "sum(min(weight_in_a, weight_in_b))",
       excluded: "cash, currency and derivative lines",
       snapshotSelection: "latest_stored_per_fund",

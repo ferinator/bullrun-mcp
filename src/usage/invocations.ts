@@ -119,6 +119,7 @@ export async function recordMcpToolInvocation<T>(
         outcome = "error";
         result = interruptedWriteResult(writes, result) as T;
       }
+      if (reads.priceNotice) result = withPriceNotice(result, reads.priceNotice) as T;
       callbackSucceeded = outcome === "success";
       try {
         await finishMonthlyAllowance(monthly, outcome === "success");
@@ -170,6 +171,14 @@ function capacityResult(reads: McpReadCount) {
 function allowanceResult(reads: McpReadCount) {
   const text = allowanceMessage(reads.exhausted!, { signedIn: getAuth() !== undefined, marketplace: getGateway() !== undefined });
   return { isError: true, content: [{ type: "text" as const, text }] };
+}
+
+/** A price source's credit, or why its prices are missing, goes into every answer it concerns. */
+function withPriceNotice(result: unknown, notice: string): unknown {
+  const answer = CallToolResultSchema.safeParse(result);
+  return answer.success
+    ? { ...answer.data, content: [...answer.data.content, { type: "text" as const, text: notice }] }
+    : result;
 }
 
 /** Keep partial write results and bounded acknowledgements when later work is interrupted. */

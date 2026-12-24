@@ -62,7 +62,7 @@ const NOT_REPORTED = "Not reported";
 /** Weight left unclassified because its Bullrun lookup failed (quota, outage), not for want of data. */
 const LOOKUP_FAILED = "Not loaded (lookup failed)";
 
-interface Classified {
+export interface Classified {
   weight: number;
   cash: boolean;
   sector: string | null;
@@ -139,6 +139,96 @@ function weightWhere(rows: Classified[], predicate: (row: Classified) => boolean
   return roundMetric(rows.reduce((sum, row) => sum + (predicate(row) ? row.weight : 0), 0), 4);
 }
 
+/**
+ * Sector, country and currency of every holding row, in the order given: the provider's own
+ * where its file states them, else the Bullrun instrument the row resolves to. One batch read
+ * per call, for at most MAX_LOOKUPS distinct identities, the largest positions first.
+ */
+export async function classifyHoldings(holdings: EtfHolding[], requestedTypes: readonly string[]): Promise<{
+  classified: Classified[];
+  lookupFailure: Array<ReadFailure | null>;
+  /** Rows beyond the lookup cap, left as their provider described them. */
+  skipped: number;
+}> {
+  const identities = holdings.map((row) => identify(row));
+  // Only requested missing fields need enrichment. Fully provider-classified rows
+  // retain the existing country-currency fallback when no currency was reported.
+  const toResolve = holdings
+    .map((row, index) => ({ row, index, identity: identities[index] }))
+    .filter(({ row, identity }) => !identity.cash && (
+      (requestedTypes.includes("sector") && !identity.sector)
+      || (requestedTypes.includes("country") && identity.countrySource !== "provider")
+      || (requestedTypes.includes("currency") && !majorCurrency(row.currency)
+        && !(identity.sector && identity.countrySource === "provider"))
+    ))
+    .sort((a, b) => (b.row.weightPct ?? 0) - (a.row.weightPct ?? 0));
+  const key = ({ row, identity }: typeof toResolve[number]) => JSON.stringify([
+    identity.isin, symbols(row, identity), identity.nameKey, identity.country, identity.countrySource,
+  ]);
+  const canResolve = ({ row, identity }: typeof toResolve[number]) => !!identity.isin || symbols(row, identity).length > 0;
+  const distinct = new Map<string, typeof toResolve[number]>();
+  for (const holding of toResolve) if (canResolve(holding) && !distinct.has(key(holding))) distinct.set(key(holding), holding);
+  const unique = [...distinct.values()];
+  const lookups = unique.slice(0, MAX_LOOKUPS);
+  const isins = [...new Set(lookups.flatMap(({ identity }) => identity.isin ? [identity.isin] : []))];
+  const tickers = [...new Set(lookups.flatMap(({ row, identity }) => symbols(row, identity)))];
+  let batch: Settled<HoldingIdentityBatch> = { data: null, failure: null };
+  if (isins.length || tickers.length) {
+    try { batch = { data: await readHoldingIdentityBatch(isins, tickers), failure: null }; }
+    catch (error) {
+      // This endpoint always answers 200 for unknown identifiers. A 404 means
+      // the batch service is unavailable, never that every holding is unknown.
+      batch = { data: null, failure: readFailure(error) ?? "unavailable" };
+    }
+  }
+  const found = new Map(lookups.map(holding => [key(holding), resolve(holding.row, holding.identity, batch)]));
+  const resolved = new Array<Stock | null>(holdings.length).fill(null);
+  const lookupFailure = new Array<ReadFailure | null>(holdings.length).fill(null);
+  toResolve.forEach(holding => {
+    const read = found.get(key(holding));
+    resolved[holding.index] = read?.data ?? null;
+    lookupFailure[holding.index] = read?.failure ?? null;
+  });
+
+  const classified: Classified[] = holdings.map((row, index) => {
+    const identity = identities[index];
+    const stock = resolved[index];
+    const providerCountry = identity.countrySource === "provider" ? countryName(identity.country) : null;
+    const bullrunSector = identity.sector ? null : normalizeSector(stock?.sector);
+    const sector = identity.sector ?? bullrunSector;
+    const bullrunCountry = providerCountry ? null : countryName(normalizeCountry(stock?.country));
+    const listingCountryName = providerCountry || bullrunCountry || identity.countrySource !== "listing"
+      ? null : countryName(identity.country);
+    const country = providerCountry ?? bullrunCountry ?? listingCountryName;
+    const symbol = row.holdingSymbol?.trim().toUpperCase() ?? "";
+    const reported = majorCurrency(row.currency)
+      ?? (identity.cash && /^[A-Z]{3}$/.test(symbol) ? symbol : null);
+    // Without a reported currency, the instrument's own trading currency counts only
+    // when that line is on the company's home market: a Frankfurt line of a Canadian
+    // miner trades in EUR, the miner does not.
+    const companyCountry = identity.countrySource === "provider"
+      ? identity.country
+      : normalizeCountry(stock?.country);
+    const homeListing = stock != null && companyCountry != null
+      && listingCountry(stock) === companyCountry;
+    const fromListing = !reported && homeListing ? majorCurrency(stock?.currency) : null;
+    const fromCountry = !reported && !fromListing && !identity.cash ? countryCurrency(companyCountry) : null;
+    return {
+      weight: row.weightPct ?? 0,
+      cash: identity.cash,
+      sector,
+      country,
+      currency: reported ?? fromListing ?? fromCountry,
+      currencyBasis: reported ? "reported" : fromListing ? "home_listing" : fromCountry ? "country" : null,
+      sectorBasis: identity.sector ? "provider" : bullrunSector ? "bullrun" : null,
+      countryBasis: providerCountry ? "provider" : bullrunCountry ? "bullrun" : listingCountryName ? "listing" : null,
+      lookupFailed: lookupFailure[index] != null,
+    };
+  });
+  const skipped = toResolve.filter(holding => canResolve(holding) && !found.has(key(holding))).length;
+  return { classified, lookupFailure, skipped };
+}
+
 export function registerGetEtfExposures(server: McpServer): void {
   server.registerTool(
     "get_etf_exposures",
@@ -166,81 +256,7 @@ export function registerGetEtfExposures(server: McpServer): void {
         ]);
         const holdings = holdingsResult ?? [];
         const profile = profileRead.data;
-        const identities = holdings.map((row) => identify(row));
-        // Only requested missing fields need enrichment. Fully provider-classified rows
-        // retain the existing country-currency fallback when no currency was reported.
-        const toResolve = holdings
-          .map((row, index) => ({ row, index, identity: identities[index] }))
-          .filter(({ row, identity }) => !identity.cash && (
-            (requestedTypes.includes("sector") && !identity.sector)
-            || (requestedTypes.includes("country") && identity.countrySource !== "provider")
-            || (requestedTypes.includes("currency") && !majorCurrency(row.currency)
-              && !(identity.sector && identity.countrySource === "provider"))
-          ))
-          .sort((a, b) => (b.row.weightPct ?? 0) - (a.row.weightPct ?? 0));
-        const key = ({ row, identity }: typeof toResolve[number]) => JSON.stringify([
-          identity.isin, symbols(row, identity), identity.nameKey, identity.country, identity.countrySource,
-        ]);
-        const canResolve = ({ row, identity }: typeof toResolve[number]) => !!identity.isin || symbols(row, identity).length > 0;
-        const distinct = new Map<string, typeof toResolve[number]>();
-        for (const holding of toResolve) if (canResolve(holding) && !distinct.has(key(holding))) distinct.set(key(holding), holding);
-        const unique = [...distinct.values()];
-        const lookups = unique.slice(0, MAX_LOOKUPS);
-        const isins = [...new Set(lookups.flatMap(({ identity }) => identity.isin ? [identity.isin] : []))];
-        const tickers = [...new Set(lookups.flatMap(({ row, identity }) => symbols(row, identity)))];
-        let batch: Settled<HoldingIdentityBatch> = { data: null, failure: null };
-        if (isins.length || tickers.length) {
-          try { batch = { data: await readHoldingIdentityBatch(isins, tickers), failure: null }; }
-          catch (error) {
-            // This endpoint always answers 200 for unknown identifiers. A 404 means
-            // the batch service is unavailable, never that every holding is unknown.
-            batch = { data: null, failure: readFailure(error) ?? "unavailable" };
-          }
-        }
-        const found = new Map(lookups.map(holding => [key(holding), resolve(holding.row, holding.identity, batch)]));
-        const resolved = new Array<Stock | null>(holdings.length).fill(null);
-        const lookupFailure = new Array<ReadFailure | null>(holdings.length).fill(null);
-        toResolve.forEach(holding => {
-          const read = found.get(key(holding));
-          resolved[holding.index] = read?.data ?? null;
-          lookupFailure[holding.index] = read?.failure ?? null;
-        });
-
-        const classified: Classified[] = holdings.map((row, index) => {
-          const identity = identities[index];
-          const stock = resolved[index];
-          const providerCountry = identity.countrySource === "provider" ? countryName(identity.country) : null;
-          const bullrunSector = identity.sector ? null : normalizeSector(stock?.sector);
-          const sector = identity.sector ?? bullrunSector;
-          const bullrunCountry = providerCountry ? null : countryName(normalizeCountry(stock?.country));
-          const listingCountryName = providerCountry || bullrunCountry || identity.countrySource !== "listing"
-            ? null : countryName(identity.country);
-          const country = providerCountry ?? bullrunCountry ?? listingCountryName;
-          const symbol = row.holdingSymbol?.trim().toUpperCase() ?? "";
-          const reported = majorCurrency(row.currency)
-            ?? (identity.cash && /^[A-Z]{3}$/.test(symbol) ? symbol : null);
-          // Without a reported currency, the instrument's own trading currency counts only
-          // when that line is on the company's home market: a Frankfurt line of a Canadian
-          // miner trades in EUR, the miner does not.
-          const companyCountry = identity.countrySource === "provider"
-            ? identity.country
-            : normalizeCountry(stock?.country);
-          const homeListing = stock != null && companyCountry != null
-            && listingCountry(stock) === companyCountry;
-          const fromListing = !reported && homeListing ? majorCurrency(stock?.currency) : null;
-          const fromCountry = !reported && !fromListing && !identity.cash ? countryCurrency(companyCountry) : null;
-          return {
-            weight: row.weightPct ?? 0,
-            cash: identity.cash,
-            sector,
-            country,
-            currency: reported ?? fromListing ?? fromCountry,
-            currencyBasis: reported ? "reported" : fromListing ? "home_listing" : fromCountry ? "country" : null,
-            sectorBasis: identity.sector ? "provider" : bullrunSector ? "bullrun" : null,
-            countryBasis: providerCountry ? "provider" : bullrunCountry ? "bullrun" : listingCountryName ? "listing" : null,
-            lookupFailed: lookupFailure[index] != null,
-          };
-        });
+        const { classified, lookupFailure, skipped } = await classifyHoldings(holdings, requestedTypes);
         const securities = classified.filter((row) => !row.cash);
 
         const exposures: Record<string, unknown> = {};
@@ -310,7 +326,6 @@ export function registerGetEtfExposures(server: McpServer): void {
         if (requestedTypes.includes("currency") && holdings.length && currencyReported < lookThroughWeightPct * 0.9) {
           warnings.push("This fund's holdings file does not state a currency for most positions. Where it does not, the currency shown is inferred: the company's home-market listing in Bullrun, else the usual currency of its country (see coverage.currencyBasisWeightPct). This is a holding quote/listing-currency proxy, not revenue FX exposure, economic currency risk or hedge-adjusted fund exposure; a secondary line on another exchange is never used, and positions with neither basis are \"Not reported\".");
         }
-        const skipped = toResolve.filter(holding => canResolve(holding) && !found.has(key(holding))).length;
         if (skipped) {
           warnings.push(`${skipped} of the smallest positions exceeded the ${MAX_LOOKUPS} distinct-identity lookup cap and were not looked up; their missing fields remain Unclassified / Not reported.`);
         }

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
+import { labelQuarter, quarterLabels, type LabelledQuarter } from "./fiscalPeriods.js";
 import {
   failureText,
   identityPayload,
@@ -20,6 +21,16 @@ interface Valuation {
   peRatio: number | null;
   dividendYield: number | null;
   annualDividendPerShare: number | null;
+  /** "rolled-forward" when the API moved an older snapshot's market cap and P/E to the latest close, else "snapshot". */
+  basis?: string | null;
+  /** The vendor snapshot's own date; tradeDate is the close the figures are at. */
+  snapshotDate?: string | null;
+}
+
+/** Say when the market cap and P/E were moved to the latest close, and from which snapshot. */
+function valuationBasis(v: Valuation): { basis?: string; snapshotDate?: string } {
+  if (v.basis === "rolled-forward" && v.snapshotDate) return { basis: v.basis, snapshotDate: v.snapshotDate };
+  return v.basis === "snapshot" ? { basis: v.basis } : {};
 }
 
 interface Price {
@@ -30,6 +41,8 @@ interface Price {
   highPrice: number | null;
   lowPrice: number | null;
   volume: number | null;
+  source?: string | null;
+  delayNotice?: string | null;
 }
 
 interface Financials {
@@ -58,12 +71,19 @@ interface Profile {
   ticker: string;
   longBusinessSummary: string | null;
   website: string | null;
+  source?: string | null;
+  sourceUrl?: string | null;
+  filingPeriodEnd?: string | null;
+  attribution?: string | null;
+  licenceUrl?: string | null;
 }
 
-function periodLabel(fy: number | null, fq: number | null): string {
-  if (fy == null) return "unknown";
-  if (fq == null || fq === 0) return `FY${fy} (annual)`;
-  return `FY${fy} Q${fq}`;
+/** The company's fiscal quarter where that can be worked out; see fiscalPeriods.ts. */
+function latestPeriod(fin: Financials, rows: Financials[]): LabelledQuarter & { warning: string | null } {
+  const labels = quarterLabels(rows);
+  const label = labelQuarter(fin.fiscalYear, fin.fiscalQuarter, labels);
+  return fin.fiscalQuarter ? { ...label, warning: labels.warning }
+    : { ...label, period: fin.fiscalYear == null ? label.period : `${label.period} (annual)`, warning: null };
 }
 
 /** Rows arrive newest-first (fiscal_year desc, fiscal_quarter desc). Prefer the
@@ -81,7 +101,7 @@ export function registerGetStockMetrics(server: McpServer): void {
       title: "Get stock metrics",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Fetch a consolidated metrics snapshot for a single stock by ticker: identity (company, exchange, currency, sector, industry, country, ISIN), latest daily price (OHLCV), latest valuation (market cap, P/E, dividend yield, annual dividend per share), the most recent reported financials (revenue, gross/operating income, EBITDA, net income, diluted EPS, free & operating cash flow, total debt, cash, total assets, equity) and a short company description. Prices are in the listing's trading currency; financials in their own sourceCurrency. " + TICKER_CONVENTION + " Read-only.",
+        "Fetch a consolidated metrics snapshot for a single stock by ticker: identity (company, exchange, currency, sector, industry, country, ISIN), latest daily price (OHLCV), latest valuation (market cap, P/E, dividend yield, annual dividend per share; market cap and P/E are at the latest close, moved there from the vendor's snapshot on its share count and EPS when that is older: basis \"rolled-forward\", snapshotDate the snapshot's date), the most recent reported financials (revenue, gross/operating income, EBITDA, net income, diluted EPS, free & operating cash flow, total debt, cash, total assets, equity) and a short company description. Prices are in the listing's trading currency; financials in their own sourceCurrency. " + TICKER_CONVENTION + " Read-only.",
       inputSchema: {
         ticker: z.string().min(1)
           .describe("The stock ticker as Bullrun lists it, e.g. \"AAPL\", \"BMW\", \"NESN\", \"6324.T\", \"0700.HK\" or \"005930\". A bare numeric code is resolved when exactly one listing matches."),
@@ -125,6 +145,7 @@ export function registerGetStockMetrics(server: McpServer): void {
         const price = pricesRead.data?.[0] ?? null;
         const fin = pickLatestFinancials(financialsRead.data);
         const profile = profileRead.data;
+        const finPeriod = fin ? latestPeriod(fin, financialsRead.data ?? []) : null;
 
         const summary = profile?.longBusinessSummary ?? null;
         const payload = {
@@ -139,22 +160,26 @@ export function registerGetStockMetrics(server: McpServer): void {
                 high: tidy(price.highPrice),
                 low: tidy(price.lowPrice),
                 volume: price.volume,
+                ...(price.source ? { source: price.source } : {}),
+                ...(price.delayNotice ? { delayNotice: price.delayNotice } : {}),
               }
             : null,
           valuation: valuation
             ? {
                 date: valuation.tradeDate,
+                ...valuationBasis(valuation),
                 marketCap: valuation.marketCap,
                 peRatio: tidy(valuation.peRatio, 5),
                 dividendYieldPct: tidy(valuation.dividendYield, 5),
                 annualDividendPerShare: tidy(valuation.annualDividendPerShare),
               }
             : null,
-          latestFinancials: fin
+          latestFinancials: fin && finPeriod
             ? {
-                period: periodLabel(fin.fiscalYear, fin.fiscalQuarter),
-                fiscalYear: fin.fiscalYear,
-                fiscalQuarter: fin.fiscalQuarter,
+                period: finPeriod.period,
+                fiscalYear: finPeriod.fiscalYear,
+                fiscalQuarter: finPeriod.fiscalQuarter,
+                ...(finPeriod.calendarQuarter ? { calendarQuarter: finPeriod.calendarQuarter } : {}),
                 sourceCurrency: fin.sourceCurrency,
                 revenue: fin.revenue,
                 grossProfit: fin.grossProfit,
@@ -172,11 +197,24 @@ export function registerGetStockMetrics(server: McpServer): void {
               }
             : null,
           description: summary ? (summary.length > 900 ? `${summary.slice(0, 900)}...` : summary) : null,
+          ...(profile?.source
+            ? {
+                profileSource: {
+                  source: profile.source,
+                  filingUrl: profile.sourceUrl ?? null,
+                  filingPeriodEnd: profile.filingPeriodEnd ?? null,
+                  attribution: profile.attribution ?? null,
+                  ...(profile.licenceUrl ? { licenceUrl: profile.licenceUrl } : {}),
+                },
+              }
+            : {}),
           website: profile?.website ?? null,
           warnings: [
+            ...(price?.delayNotice ? [price.delayNotice] : []),
             ...failed,
-            ...(fin ? reportedEbitdaWarnings([{
-              period: periodLabel(fin.fiscalYear, fin.fiscalQuarter),
+            ...(finPeriod?.warning ? [finPeriod.warning] : []),
+            ...(fin && finPeriod ? reportedEbitdaWarnings([{
+              period: finPeriod.period,
               ebit: fin.ebit,
               ebitda: fin.ebitda,
               depreciationAndAmortization: fin.depreciationAndAmortization,

@@ -121,7 +121,7 @@ const networkV = {
     { id: "4", name: "Big Bank", role: "CUSTOMER", ticker: null },
   ],
   edges: [
-    { from: "2", to: "1", type: "COMPETES_WITH", status: "SUGGESTED", confidence: 0.8, soleSource: false, evidenceCount: 1, lastVerifiedAt: null, metrics: [], evidence: [{ sourceUrl: "https://example.test/s", title: "Search", excerpt: "overlap", sourceType: "TAVILY_SEARCH", publishedAt: null }] },
+    { from: "2", to: "1", type: "COMPETES_WITH", status: "SUGGESTED", confidence: 0.8, soleSource: false, evidenceCount: 1, lastVerifiedAt: null, metrics: [], evidence: [{ sourceUrl: "https://example.test/s", title: "Search", excerpt: "overlap", sourceType: "WEB_SEARCH", publishedAt: null }] },
     { from: "3", to: "1", type: "SUPPLIES_TO", status: "VERIFIED", confidence: 0.95, soleSource: true, evidenceCount: 1, lastVerifiedAt: "2026-09-01T00:00:00Z", metrics: [{ metricType: "CUSTOMER_REVENUE_PCT", value: 30, unit: "PCT", period: "FY2025", measurementClass: "EXPLICIT", note: "10-K" }], evidence: [{ sourceUrl: "https://example.test/10k", title: "10-K", excerpt: "Visa is 30%", sourceType: "PRIMARY_FILING", publishedAt: null }] },
     { from: "1", to: "4", type: "SUPPLIES_TO", status: "VERIFIED", confidence: 0.9, soleSource: false, evidenceCount: 1, lastVerifiedAt: "2026-09-01T00:00:00Z", metrics: [], evidence: [] },
   ],
@@ -153,7 +153,7 @@ const marketsOverview = {
   centralBanks: [{ bank: "Federal Reserve (Fed)", code: "US", ratePct: 3.875, changeBps: 25, trend: [3.875] }],
   commodities: [{ name: "Brent Oil", price: 104.4, changePct: 0.1, trend: [100, 104.4] }],
   currencies: [{ pair: "EUR/USD", price: 1.12, changePct: -0.06 }],
-  yields: [{ name: "United States 10Y", yieldPct: 5.24, changeBps: 1.1, asOf: "2026-10-09", spreadBps: null, anchor: null, seriesCode: "CNBC_US10Y", frequency: "D" }],
+  yields: [{ name: "United States 10Y", yieldPct: 5.24, changeBps: 1.1, asOf: "2026-10-09", spreadBps: null, anchor: null, seriesCode: "YIELD_US10Y", frequency: "D" }],
   calendar: [{ date: "2026-10-14", time: "8:30 AM ET", event: "US CPI", countryCode: "US", impact: "High", actual: null, forecast: null, previous: null }],
   rateDecisions: [{ date: "2026-10-28", time: "2:00 PM ET", event: "Fed Interest Rate Decision", countryCode: "US", impact: "High", actual: null, forecast: null, previous: null }],
   news: [{ headline: "Stocks up", minutesAgo: 10, source: "Wire", url: "https://example.test/n" }],
@@ -612,7 +612,7 @@ ok(
 // ── Risk, relationships, Global Markets and the valuation model ──────────────────────
 const parse = (r) => r.structuredContent ?? JSON.parse(r.content?.[0]?.text ?? "{}");
 const newTools = [
-  "get_company_risk", "get_company_relationships", "screen_risk_board", "get_risk_movers",
+  "get_company_risk", "get_company_relationships", "screen_risk_board",
   "get_global_markets_overview", "get_country_macro", "get_macro_indicators", "get_macro_history",
   "get_valuation_model", "screen_valuation_model",
 ];
@@ -686,10 +686,10 @@ ok(movers.returned === 1 && movers.movers?.[0]?.ticker === "UPP", "get_risk_move
 const gm = parse(await client.callTool({ name: "get_global_markets_overview", arguments: {} }));
 ok(
   gm.indices?.[0]?.level === 7850 && /live/.test(gm.indices?.[0]?.basis ?? "") &&
-    gm.indices?.[0]?.historyCode === "YAHOO_GSPC" &&
+    gm.indices?.[0]?.historyCode === "MKT_GSPC" &&
     gm.indices?.[1]?.basis === "last daily close" &&
     gm.rates?.centralBanks?.[0]?.historyCode === "BIS_CBPOL_US" &&
-    gm.yields?.[0]?.historyCode === "CNBC_US10Y" &&
+    gm.yields?.[0]?.historyCode === "YIELD_US10Y" &&
     gm.news === undefined,
   "get_global_markets_overview -> live index overlay, history codes, default sections",
   JSON.stringify(gm).slice(0, 320),

@@ -10,6 +10,29 @@ export interface DailyPrice {
   highPrice: number | null;
   lowPrice: number | null;
   volume: number | null;
+  source?: string | null;
+  delayNotice?: string | null;
+}
+
+export interface PriceAttribution {
+  priceSource?: string;
+  priceDelayNotice?: string;
+}
+
+/** Collect open-data price credit and delay notices present on returned rows; empty for vendor rows. */
+export function priceAttribution(
+  rows: ReadonlyArray<{ source?: string | null; delayNotice?: string | null }>,
+): PriceAttribution {
+  const sources = new Set<string>();
+  const notices = new Set<string>();
+  for (const row of rows) {
+    if (typeof row.source === "string" && row.source.trim()) sources.add(row.source.trim());
+    if (typeof row.delayNotice === "string" && row.delayNotice.trim()) notices.add(row.delayNotice.trim());
+  }
+  return {
+    ...(sources.size ? { priceSource: [...sources].join(", ") } : {}),
+    ...(notices.size ? { priceDelayNotice: [...notices].join(" ") } : {}),
+  };
 }
 
 export interface PriceBar {
@@ -46,10 +69,14 @@ export function normalizeDailyPrices(raw: unknown[], ticker: string): { prices: 
     }
     // The API's daily primary key is (ticker, tradeDate). Disclose unexpected duplicates.
     if (byDate.has(row.tradeDate)) { duplicateDates++; continue; }
+    const source = typeof row.source === "string" && row.source.trim() ? row.source.trim() : undefined;
+    const delayNotice = typeof row.delayNotice === "string" && row.delayNotice.trim() ? row.delayNotice.trim() : undefined;
     byDate.set(row.tradeDate, {
       ticker, tradeDate: row.tradeDate, closePrice: row.closePrice,
       openPrice: nullablePrice(row.openPrice), highPrice: nullablePrice(row.highPrice), lowPrice: nullablePrice(row.lowPrice),
       volume: typeof row.volume === "number" && Number.isFinite(row.volume) && row.volume >= 0 ? row.volume : null,
+      ...(source ? { source } : {}),
+      ...(delayNotice ? { delayNotice } : {}),
     });
   }
   return { prices: [...byDate.values()].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate)), omittedRows, duplicateDates };
@@ -126,26 +153,41 @@ export function macdSeries(values: number[]): Array<{ macd: number | null; signa
   });
 }
 
-export function closePerformance(bars: PriceBar[]) {
-  const first = bars[0];
-  let peak = first?.close ?? 0;
+/**
+ * Close-based performance measured on the selected daily sessions the bars were built from, so
+ * every interval reports what the daily interval does on the same dates.
+ * - Returns run from the first session's close. A weekly or monthly bar closes on its LAST
+ *   session, and starting there dropped the first bucket's move (NVO monthly from 2025-11-22
+ *   started at the 11-28 close, 49.35, not the 11-24 close, 44.97: -23.36% instead of -15.90%).
+ * - Drawdown runs against the highest daily close so far. Bar closes alone miss a peak or trough
+ *   inside a bucket (NVO's 01-26 high of 63.98 and 03-30 low of 35.29: monthly bars read -38.16%
+ *   where the daily closes fell 44.84%).
+ */
+export function closePerformance(bars: PriceBar[], sessions: DailyPrice[]) {
+  const start = bars.length > 0 ? sessions[0]?.closePrice ?? null : null;
+  let peak = 0;
   let maximumDrawdownPct = 0;
+  let seen = 0;
   const observations = bars.map((bar, index) => {
-    peak = Math.max(peak, bar.close);
-    const drawdownPct = (bar.close / peak - 1) * 100;
-    maximumDrawdownPct = Math.min(maximumDrawdownPct, drawdownPct);
+    // Every session up to this bar's close, those inside the bucket included.
+    for (; seen < sessions.length && sessions[seen].tradeDate <= bar.endDate; seen++) {
+      peak = Math.max(peak, sessions[seen].closePrice);
+      maximumDrawdownPct = Math.min(maximumDrawdownPct, (sessions[seen].closePrice / peak - 1) * 100);
+    }
     return {
       periodReturnPct: index === 0 ? null : roundPriceMetric((bar.close / bars[index - 1].close - 1) * 100),
-      cumulativePriceReturnPct: roundPriceMetric((bar.close / first.close - 1) * 100),
-      drawdownPct: roundPriceMetric(drawdownPct),
+      cumulativePriceReturnPct: start == null ? null : roundPriceMetric((bar.close / start - 1) * 100),
+      drawdownPct: roundPriceMetric((bar.close / Math.max(peak, bar.close) - 1) * 100),
     };
   });
+  // One session has no return or drawdown; one monthly bar of several sessions has both.
+  const measurable = start != null && seen >= 2;
   return {
     observations,
     summary: {
-      startClose: first?.close ?? null, endClose: bars.at(-1)?.close ?? null,
-      priceReturnPct: bars.length < 2 ? null : roundPriceMetric((bars.at(-1)!.close / first.close - 1) * 100),
-      maximumDrawdownPct: bars.length < 2 ? null : roundPriceMetric(maximumDrawdownPct),
+      startClose: start, endClose: bars.at(-1)?.close ?? null,
+      priceReturnPct: measurable ? roundPriceMetric((bars.at(-1)!.close / start - 1) * 100) : null,
+      maximumDrawdownPct: measurable ? roundPriceMetric(maximumDrawdownPct) : null,
     },
   };
 }

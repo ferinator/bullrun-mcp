@@ -85,7 +85,7 @@ for (const signedIn of [false, true]) {
     assert.ok(!text.includes(PRICING_URL))
     assert.doesNotMatch(text, /\bPro\b|CHF|subscri|upgrade|trial|higher limits/i)
     if (signedIn) {
-      assert.match(text, /The limit is the same for every account/)
+      assert.match(text, /Bullrun is free for everyone/)
       assert.ok(!text.includes(ACCOUNT_SETUP_URL))
       assert.doesNotMatch(text, /Connect a free account|reconnect/)
       assert.equal(calls[0].headers.authorization, 'Bearer test-bearer')

@@ -15,11 +15,13 @@ const protocolVersion = '2025-06-18'
 const ACCOUNT_TOOLS = ['list_research_shortlist', 'save_research_shortlist', 'list_portfolios', 'get_portfolio_context',
   'get_portfolio_analytics', 'create_portfolio_draft', 'create_position_draft', 'create_portfolio_from_positions', 'get_capabilities']
 let apiServer
+let apiHits = 0
 let requestId = 0
 
 async function startApi() {
   // Every research read gets a 404, which is enough to separate schema rejections from tool runs.
   const server = http.createServer((req, res) => {
+    apiHits++
     req.resume()
     res.writeHead(req.url.startsWith('/api/analytics/') ? 200 : 404, { 'content-type': 'application/json' })
     res.end('{}')
@@ -42,6 +44,7 @@ async function startApp(env = {}) {
   const port = await reservePort()
   const child = spawn(process.execPath, ['dist/index.js'], { cwd, windowsHide: true,
     env: { ...process.env, PORT: String(port), MCP_REQUIRE_AUTH: 'true', MCPRUSH_TOKEN: '', BULLRUN_MCP_GATEWAY_SECRET: '',
+      GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS: '',
       BULLRUN_API_BASE: `http://127.0.0.1:${apiServer.address().port}`, BULLRUN_API_TIMEOUT_MS: '250', ...env },
     stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
@@ -151,7 +154,7 @@ test('research sessions are isolated from the full catalog and still validate a 
       assert.equal(response.status, 404)
     }
     const fullList = await rpc(app.url, '/mcp', 'tools/list', undefined, { sessionId: full })
-    assert.equal(fullList.body.result.tools.length, 48)
+    assert.equal(fullList.body.result.tools.length, 49)
 
     const invalid = await rpc(app.url, '/research/mcp', 'initialize', {}, { headers: { authorization: 'Bearer not-a-token' } })
     assert.equal(invalid.status, 401)
@@ -203,4 +206,121 @@ test('no instructions or results ask Claude to show Bullrun links', async () => 
   }
   const stock = continuationFor('get_stock_metrics', { ticker: 'AAPL' }, { identity: { ticker: 'AAPL' } })
   assert.doesNotMatch(stock.description, /^Save|\bto come back\b/)
+})
+
+test('google connected apps verification file is absent by default', async () => {
+  const app = await startApp()
+  try {
+    const response = await fetch(`${app.url}/.well-known/google-connected-apps`, { redirect: 'manual' })
+    assert.equal(response.status, 404)
+    assert.equal(response.headers.get('www-authenticate'), null)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(await response.text(), 'Not found\n')
+  } finally { await stopApp(app) }
+})
+
+test('google connected apps verification file serves configured tokens as 200 JSON without auth or redirects', async () => {
+  const app = await startApp({
+    MCP_REQUIRE_AUTH: 'true',
+    GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS: ' gca-token_01, gca-token_02 gca-token_01 ',
+  })
+  try {
+    const before = apiHits
+    const response = await fetch(`${app.url}/.well-known/google-connected-apps`, { redirect: 'manual' })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type') ?? '', /^application\/json/)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(response.headers.get('www-authenticate'), null)
+    assert.equal(response.headers.get('location'), null)
+    assert.deepEqual(await response.json(), { verification_tokens: ['gca-token_01', 'gca-token_02'] })
+    assert.equal(apiHits, before, 'domain verification must not call research APIs')
+  } finally { await stopApp(app) }
+})
+
+test('malformed google connected apps verification tokens fail closed and are not reflected', async () => {
+  const tooMany = Array.from({ length: 11 }, (_, i) => `valid-token-${String(i).padStart(4, '0')}`).join(',')
+  for (const raw of ['short', 'valid-token-1234, bad<script>', '{"verification_tokens":["abc12345"]}', tooMany]) {
+    const app = await startApp({ MCP_REQUIRE_AUTH: 'true', GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS: raw })
+    try {
+      const response = await fetch(`${app.url}/.well-known/google-connected-apps`, { redirect: 'manual' })
+      assert.equal(response.status, 404)
+      assert.equal(response.headers.get('www-authenticate'), null)
+      assert.equal(await response.text(), 'Not found\n')
+    } finally { await stopApp(app) }
+  }
+})
+
+test('research endpoint supports MCP 2025-11-25 handshake and tool discovery for Google Connected Apps', async () => {
+  const app = await startApp({ MCP_REQUIRE_AUTH: 'true' })
+  const parseBody = async response => {
+    const text = await response.text()
+    const messages = response.headers.get('content-type')?.includes('text/event-stream')
+      ? text.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
+      : text ? [JSON.parse(text)] : []
+    return { status: response.status, headers: response.headers, text, body: messages.at(-1) }
+  }
+  try {
+    // MCP 2025-11-25: initialize omits MCP-Protocol-Version; subsequent requests include it.
+    const init = await parseBody(await fetch(`${app.url}/research/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'user-agent': 'Google',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: ++requestId,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'google-connected-apps', version: '1.0.0' },
+        },
+      }),
+      signal: AbortSignal.timeout(5_000),
+    }))
+    assert.equal(init.status, 200, init.text)
+    assert.equal(init.body?.result?.protocolVersion, '2025-11-25')
+    assert.ok(typeof init.body?.result?.instructions === 'string' && init.body.result.instructions.length > 0)
+    const sessionId = init.headers.get('mcp-session-id')
+    assert.ok(sessionId)
+
+    const initialized = await fetch(`${app.url}/research/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-11-25',
+        'mcp-session-id': sessionId,
+        'user-agent': 'Google',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    assert.equal(initialized.status, 202)
+
+    const list = await parseBody(await fetch(`${app.url}/research/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-11-25',
+        'mcp-session-id': sessionId,
+        'user-agent': 'Google',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++requestId, method: 'tools/list' }),
+      signal: AbortSignal.timeout(5_000),
+    }))
+    assert.equal(list.status, 200, list.text)
+    const tools = list.body?.result?.tools ?? []
+    assert.equal(tools.length, RESEARCH_EXAMPLES.length)
+    for (const tool of tools) {
+      assert.ok(tool.title, `${tool.name} missing title`)
+      assert.equal(tool.annotations?.title, tool.title, `${tool.name} annotations.title mismatch`)
+      assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} readOnlyHint`)
+      assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} destructiveHint`)
+      assert.equal(typeof tool.annotations?.openWorldHint, 'boolean', `${tool.name} openWorldHint`)
+    }
+  } finally { await stopApp(app) }
 })

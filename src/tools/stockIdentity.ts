@@ -1,5 +1,5 @@
 import { bullrunGet } from "../bullrun.js";
-import { sameText, yahooAlternative } from "./stockDiscoveryData.js";
+import { sameText, suffixAlternative } from "./stockDiscoveryData.js";
 
 export interface Stock {
   ticker: string;
@@ -32,12 +32,15 @@ export async function safe<T>(p: Promise<T>): Promise<T | null> {
 /**
  * Why a bullrun-api read failed, when the answer was not simply "nothing stored":
  * the connection's request quota or per-minute rate limit (429), or an API that
- * did not answer (5xx, timeout, unreachable). Neither says anything about coverage.
+ * did not answer (5xx, timeout, unreachable), or prices whose source wants its terms accepted
+ * first (403 terms_required). None of them says anything about coverage.
  */
-export type ReadFailure = "quota" | "unavailable";
+export type ReadFailure = "quota" | "unavailable" | "terms";
 
 /** What to tell the user about a failed read, without upstream bodies or internal addresses. */
 export function failureText(what: string, failure: ReadFailure): string {
+  // The notice bullrun-api sends with this refusal is added to the answer in usage/invocations.ts.
+  if (failure === "terms") return `${what} could not be loaded: the terms of the price source have to be accepted first. This is not a coverage answer.`;
   return failure === "quota"
     ? `${what} could not be loaded: Bullrun's request quota or rate limit for this connection was reached (HTTP 429). This is not a coverage answer; retry later.`
     : `${what} could not be loaded: Bullrun's data API is not reachable right now. This is not a coverage answer; retry shortly.`;
@@ -59,11 +62,12 @@ function isNotFound(err: unknown): boolean {
   return /bullrun-api 404 /.test(errorMessage(err));
 }
 
-/** The quota or outage behind an error from a bullrun-api read, or null when it was neither. */
+/** The quota, outage or unaccepted terms behind an error from a bullrun-api read, or null for any other. */
 export function readFailure(err: unknown): ReadFailure | null {
   if (err instanceof UpstreamReadError) return err.failure;
   const message = errorMessage(err);
   if (/bullrun-api 429 /.test(message)) return "quota";
+  if (/bullrun-api 403 .*terms_required/.test(message)) return "terms";
   return /bullrun-api 5\d\d |Failed to reach bullrun-api /.test(message) ? "unavailable" : null;
 }
 
@@ -186,7 +190,7 @@ async function storedListing(ticker: string): Promise<Stock | null> {
 /**
  * Resolve what a user or agent typed to the stored Bullrun ticker: the ticker
  * itself, a retired ticker's successor, a bare numeric code whose exchange suffix
- * was left off (6324 -> 6324.T) when exactly one listing matches, or a Yahoo
+ * was left off (6324 -> 6324.T) when exactly one listing matches, or a market
  * suffix on a symbol stored bare (BMW.DE -> BMW) when the venue agrees. Several
  * matches are returned as candidates, never guessed between.
  */
@@ -202,6 +206,13 @@ export async function resolveStockTicker(input: string): Promise<TickerResolutio
       note: renamed ? `${normalized} is a retired ticker; its listing is now ${direct.ticker}.` : null,
       candidates: [],
     };
+  }
+
+  // US share classes are typed with a dot and stored with a dash.
+  const shareClass = /^([A-Z]{1,5})\.([A-Z])$/.exec(normalized);
+  if (shareClass) {
+    const stock = await storedListing(`${shareClass[1]}-${shareClass[2]}`);
+    if (stock) return { ticker: stock.ticker, stock, note: `${normalized} is stored as ${stock.ticker}.`, candidates: [] };
   }
 
   const variants = numericVariants(normalized);
@@ -221,15 +232,15 @@ export async function resolveStockTicker(input: string): Promise<TickerResolutio
     if (unique.length > 1) return { ticker: null, stock: null, note: null, candidates: unique };
   }
 
-  const yahoo = yahooAlternative(normalized);
-  if (yahoo) {
-    for (const root of yahoo.searches) {
+  const alternative = suffixAlternative(normalized);
+  if (alternative) {
+    for (const root of alternative.searches) {
       const stock = await storedListing(root);
-      if (stock && yahoo.venues.some((venue) => sameText(stock.exchange, venue))) {
+      if (stock && alternative.venues.some((venue) => sameText(stock.exchange, venue))) {
         return {
           ticker: stock.ticker,
           stock,
-          note: `${normalized} resolved to ${stock.ticker} (${stock.exchange}): Bullrun stores this listing without the Yahoo suffix.`,
+          note: `${normalized} resolved to ${stock.ticker} (${stock.exchange}): Bullrun stores this listing without the exchange suffix.`,
           candidates: [],
         };
       }

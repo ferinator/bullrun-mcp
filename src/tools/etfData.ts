@@ -46,7 +46,7 @@ export interface EtfHolding {
   currency: string | null;
   source?: string | null;
   updatedAt: string | null;
-  /** The security's ISIN, where the provider gave one (ISIN-keyed issuer files, justETF). */
+  /** The security's ISIN, where the provider gave one (ISIN-keyed files). */
   holdingIsin?: string | null;
   /** Provider's country for the security, unnormalised: an ISO code or an English/German name. */
   holdingCountry?: string | null;
@@ -54,6 +54,8 @@ export interface EtfHolding {
   holdingSector?: string | null;
   /** Provider's asset class, e.g. Equity, Cash, Futures. */
   holdingAssetClass?: string | null;
+  /** Symbols name listings: a bare symbol is a US line, a suffix names the exchange. */
+  listingSymbols?: boolean;
 }
 
 export interface EtfPrice {
@@ -64,6 +66,8 @@ export interface EtfPrice {
   highPrice: number | null;
   lowPrice: number | null;
   volume: number | null;
+  source?: string | null;
+  delayNotice?: string | null;
 }
 
 export async function findExactEtf(ticker: string): Promise<Stock | null> {

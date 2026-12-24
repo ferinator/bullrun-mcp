@@ -12,6 +12,8 @@ export const HEAVY_TOOLS = new Set([
   "screen_stocks",
   "screen_etfs",
   "get_etf_exposures",
+  // Up to twenty funds' full holdings and one identity batch each.
+  "analyze_basket",
   // The legacy catalog's equivalents: the same screener POST, and an ETF list with per-row reads.
   "screen_stock_presets",
   "query_etfs",

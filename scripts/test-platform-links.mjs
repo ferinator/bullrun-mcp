@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { addPlatformLinks, continuationFor, platformLink, withPlatformLink } from "../dist/tools/platformLinks.js";
+import { chartRange, addPlatformLinks, continuationFor, platformLink, withPlatformLink } from "../dist/tools/platformLinks.js";
 
 function destination(tool, args, payload) {
   const link = continuationFor(tool, args, payload);
@@ -63,8 +63,21 @@ test("stock screen preserves normalized AND/OR rules, aliases, lookback and list
   assert.equal(url.searchParams.get("includeInactive"), "true");
   assert.equal(url.searchParams.has("brief"), false);
   const universe = destination("screen_stocks", {}, { query: { rules: [], lookbackMode: "annual", lookback: 40 } }).url;
-  assert.equal(JSON.parse(universe.searchParams.get("filter")).lookback, 40);
-  assert.deepEqual(JSON.parse(universe.searchParams.get("filter")).rules, []);
+  assert.equal(universe.searchParams.get("years"), "40");
+  assert.deepEqual(universe.searchParams.getAll("r"), []);
+});
+
+test("a defense handoff carries the buyer separately from the issuer and leaves evidence out", () => {
+  const segment = { theme: "defense", buyerCountry: "Poland", roles: ["manufacturer", "direct_contractor"],
+    verification: ["verified"], evidenceFrom: "2024-01-01", evidenceTo: "2026-12-31", includeHistorical: true, limit: 25 };
+  const { url } = destination("screen_stocks", {}, { query: {
+    ...segment, country: "Sweden", sortBy: "marketCap", order: "asc", evidence: "not-public-criteria",
+  } });
+  const filter = JSON.parse(url.searchParams.get("filter"));
+  assert.deepEqual(filter.segment, segment);
+  assert.equal(filter.country, "Sweden");
+  assert.equal(url.searchParams.get("order"), "asc");
+  assert.equal(url.href.includes("not-public-criteria"), false);
 });
 
 test("discovery links preserve preset rules and avoid choosing ambiguous stock listings", () => {
@@ -73,7 +86,9 @@ test("discovery links preserve preset rules and avoid choosing ambiguous stock l
   const query = { rules: [{ metric: "peRatio", operator: "<=", value: "20", groupId: 1 }], lookbackMode: "annual", lookback: 3,
     countries: ["Germany"], sortBy: "peRatio", order: "asc" };
   const preset = destination("screen_stock_presets", {}, { action: "run", query }).url;
-  assert.deepEqual(JSON.parse(preset.searchParams.get("filter")).rules, query.rules);
+  assert.deepEqual(preset.searchParams.getAll("r"), ["peRatio:lte:20"]);
+  assert.equal(preset.searchParams.get("country"), "Germany");
+  assert.equal(preset.searchParams.get("order"), "asc");
   assert.equal(preset.searchParams.get("sortBy"), "peRatio");
   assert.equal(continuationFor("screen_stock_presets", {}, { action: "list", presets: [] }), null);
   assert.equal(continuationFor("screen_stocks", { action: "list_presets" }, { action: "list_presets", presets: [] }), null);
@@ -143,7 +158,7 @@ test("ETF funds, index groups and comparisons use real app routes and disclose U
   assert.equal(screen.url.pathname, "/screener");
   assert.equal(screen.url.searchParams.get("universe"), "etfs");
   assert.match(screen.link.description, /same fund filters/);
-  assert.equal(JSON.parse(screen.url.searchParams.get("etfScreen")).filters.category, "Equity");
+  assert.equal(screen.url.searchParams.get("category"), "Equity");
   assert.equal(destination("get_etf_exposures", {}, { ticker: "SPY", coverage: { storedHoldingRows: 0 }, exposures: { asset: [{ name: "Equity" }] } }).url.pathname, "/etfs/SPY");
   assert.equal(destination("simulate_etf_cost", {}, { ticker: "SPY", assumptions: { currency: "USD", storedExpenseRatioPct: null } }).url.pathname, "/etfs/SPY");
   assert.match(destination("screen_valuation_model", { model: "valuation_ps" }, {}).link.description, /does not apply the MCP screen/);
@@ -159,6 +174,97 @@ test("stock comparison links use covered stock identities and disclose the four-
   assert.equal(continuationFor("compare_stocks", {}, { coverage: [{ ticker: "UNKNOWN", identityAvailable: false }] }), null);
   const single = continuationFor("compare_stocks", {}, { coverage: coverage.slice(0, 1) });
   assert.equal(new URL(single.url).pathname, "/stocks/AAPL");
+});
+
+test("a screen joined only by AND travels in an address short enough to repeat in an answer", () => {
+  const rule = (metric, operator, value, extra = {}) => ({ id: "x", metric, operator, value, valueMax: "", unit: "", groupId: 1, ...extra });
+  const swiss = { rules: [rule("peRatio", "<=", "15"), rule("latestNetIncome", ">", "0")], lookbackMode: "annual", lookback: 3, country: "Switzerland", sortBy: "marketCap", order: "desc" };
+  const { link } = destination("screen_stocks", {}, { query: swiss });
+  assert.equal(link.url, "https://bull-run.org/screener?r=peRatio:lte:15&r=latestNetIncome:gt:0&country=Switzerland&sortBy=marketCap&utm_source=mcp&utm_medium=assistant&utm_campaign=research&utm_content=screen_stocks");
+  const etf = destination("screen_etfs", {}, { query: { indexKey: "SP500", distributionPolicy: "ACCUMULATING", includeSecondary: false,
+    rules: [rule("totalAssets", ">=", "1", { unit: "B" })], sortBy: "expenseRatioPct", order: "asc" } }).link;
+  assert.ok(etf.url.length < 260, `${etf.url.length} characters`);
+  assert.match(etf.url, /universe=etfs&indexKey=SP500&distributionPolicy=ACCUMULATING&r=totalAssets:gte:1:B&sortBy=expenseRatioPct&order=asc/);
+  // Anything the short form cannot carry exactly keeps the full JSON rather than opening a wider screen.
+  for (const change of [
+    { rules: [rule("peRatio", "<=", "15"), rule("marketCap", ">=", "1", { groupId: 2 })] },
+    { rules: [rule("peRatio", "<=", "15%")] }, { rules: [rule("peRatio", "<=", "")] },
+    { rules: [rule("peRatio", "<=", "15", { unit: "B" })] }, { rules: [rule("peRatio", "~", "15")] },
+    { country: "Korea, Republic of" }, { country: "CH" }, { lookback: 41 },
+  ]) assert.ok(destination("screen_stocks", {}, { query: { ...swiss, ...change } }).url.searchParams.has("filter"), JSON.stringify(change));
+});
+
+test("ETF searches open the matching funds, or the fund itself when there is only one", () => {
+  const row = (ticker, fundIsin) => ({ ticker, fundIsin, isin: fundIsin });
+  const payload = (results, query = {}, coverage = {}) => ({ query: { search: "MSCI World", exchange: "XETRA", sortBy: "relevance", sortDirection: "desc", ...query },
+    coverage: { scannedCandidates: results.length, scanLimit: 25, ...coverage }, results });
+  const two = [row("EUNL.DE", "IE00B4L5Y983"), row("XDWD.DE", "IE00BJ0KDQ92")];
+  const list = destination("search_etfs", {}, payload(two)).url;
+  assert.equal(list.pathname, "/screener");
+  assert.deepEqual([list.searchParams.get("search"), list.searchParams.get("exchange"), list.searchParams.has("sortBy")], ["MSCI World", "XETRA", false]);
+  const limits = destination("search_etfs", {}, payload(two, { minAum: 1000000000, maxExpenseRatioPct: 0.2, minYieldTtmPct: 0, sortBy: "expense_ratio", sortDirection: "asc" })).url.searchParams;
+  assert.deepEqual(limits.getAll("r"), ["totalAssets:gte:1000000000", "expenseRatioPct:lte:0.2", "yieldTtmPct:gte:0"]);
+  assert.deepEqual([limits.get("sortBy"), limits.get("order")], ["expenseRatioPct", "asc"]);
+  assert.equal(destination("search_etfs", {}, payload([two[0]])).url.pathname, "/etfs/EUNL.DE");
+  assert.equal(destination("search_etfs", {}, payload([two[0], row("IWDA.L", "IE00B4L5Y983")])).url.pathname, "/etfs/isin/IE00B4L5Y983");
+  // One row because the caller asked for one row does not mean one fund matched.
+  assert.equal(destination("search_etfs", {}, payload([two[0]], {}, { scanLimit: 1 })).url.pathname, "/screener");
+  // Filters the screener does not have are disclosed, never dropped in silence.
+  for (const [args, query] of [[{}, { category: "Equity" }], [{}, { focus: "Japan" }], [{ includeInactive: true }, {}]]) {
+    const { url, link } = destination("search_etfs", args, payload(two, query));
+    assert.equal(url.searchParams.has("search"), false);
+    assert.match(link.description, /without applying/);
+  }
+});
+
+test("an index list for one exchange opens that list, and stock tools open the section they answered from", () => {
+  const group = venueFilter => ({ found: true, indexKey: "MSCI_WORLD", coverage: { venueFilter }, funds: [{ fundIsin: "IE00B4L5Y983" }] });
+  const xetra = destination("get_etf_index_group", { distributionPolicy: "ACCUMULATING" }, group({ exchange: "XETRA", currency: null })).url;
+  assert.equal(xetra.pathname, "/screener");
+  assert.deepEqual(["indexKey", "exchange", "distributionPolicy", "sortBy", "order"].map(key => xetra.searchParams.get(key)), ["MSCI_WORLD", "XETRA", "ACCUMULATING", "expenseRatioPct", "asc"]);
+  assert.equal(destination("get_etf_index_group", {}, group(null)).url.pathname, "/etfs/index/MSCI_WORLD");
+  assert.equal(destination("get_stock_price_history", { ticker: "AAPL" }, { bars: [{}] }).url.hash, "#price-valuation");
+  assert.equal(destination("get_company_news", { ticker: "AAPL" }, { articles: [{}] }).url.hash, "#news");
+  assert.equal(destination("get_financial_history", { ticker: "AAPL" }, { annual: [{}] }).url.hash, "#financial-statements");
+  assert.equal(destination("get_stock_metrics", { ticker: "AAPL" }, { identity: { ticker: "AAPL" } }).url.hash, "");
+});
+
+test("a price link opens the chart on the period the bars cover", () => {
+  const day = back => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+  const bars = (from, to = 1) => [{ startDate: day(from), endDate: day(from) }, { startDate: day(to), endDate: day(to) }];
+  const stock = (from, to) => destination("get_stock_price_history", { ticker: "NESN" }, { bars: bars(from, to) });
+  // 366 days: a question about "the last year" used to open a five-year chart with another sign.
+  for (const [days, range] of [[29, "1m"], [92, "3m"], [184, "6m"], [366, "1y"], [378, "1y"], [1828, "5y"], [3650, "max"]]) {
+    // The first days of January are "year to date" whatever their distance.
+    const { url } = stock(days);
+    if (day(days).slice(5) > "01-05") assert.equal(url.searchParams.get("range"), range, `${days} days`);
+    assert.equal(url.hash, "#price-valuation");
+  }
+  assert.match(stock(366).link.description, /last year/);
+  const fund = destination("get_etf_timeseries", { ticker: "VWCE.DE" }, { ticker: "VWCE.DE", metadata: { sourceDailyBars: 60 }, series: { price: bars(90) } });
+  assert.equal(fund.url.pathname, "/etfs/VWCE.DE");
+  if (day(90).slice(5) > "01-05") assert.equal(fund.url.searchParams.get("range"), "3m");
+  assert.match(fund.link.label, /price chart/);
+
+  // The page's chart always ends today, so a window that ended earlier must not claim to be on it.
+  const past = stock(800, 400);
+  assert.equal(past.url.searchParams.has("range"), false);
+  assert.match(past.link.description, /not applied/);
+});
+
+test("year to date is its own period", () => {
+  const now = Date.parse("2026-06-15T00:00:00Z");
+  assert.equal(chartRange([{ startDate: "2026-01-02" }, { endDate: "2026-06-12" }], now).range, "ytd");
+  assert.equal(chartRange([{ startDate: "2025-06-16" }, { endDate: "2026-06-12" }], now).range, "1y");
+  assert.equal(chartRange([{ startDate: "2026-06-12", endDate: "2026-06-12" }], now), null);
+});
+
+test("estimates, quality and holdings open where the figures are", () => {
+  const at = (tool, payload) => { const { url } = destination(tool, { ticker: "MSFT" }, payload); return url.pathname + url.hash; };
+  // The stock page has no estimates.
+  assert.equal(at("get_forward_estimates", { estimates: [{}] }), "/stocks/MSFT/analysis#expectations");
+  assert.equal(at("get_quality_moat_metrics", { annual: [{}] }), "/stocks/MSFT/analysis#financial-quality");
+  assert.equal(at("get_etf_holdings", { totalRowsAvailable: 10, holdings: [{}] }), "/etfs/MSFT#etf-holdings");
 });
 
 test("ETF screen handoffs preserve exact filter, rule and venue scope without leaking unrelated arguments", () => {
@@ -201,7 +307,7 @@ test("labels name the action waiting on the page instead of a generic visit", ()
     assert.equal(label(name, {}, { saved: true, draftId: 7 }), "Review and track this paper portfolio");
   }
   assert.equal(label("get_company_risk", { ticker: "AAPL" }, { modules: { dials: {} } }), "Explore AAPL's risk dials and evidence");
-  assert.match(destination("get_stock_metrics", { ticker: "AAPL" }, { identity: { ticker: "AAPL" } }).link.description, /Research Shortlist/);
+  assert.match(destination("get_stock_metrics", { ticker: "AAPL" }, { identity: { ticker: "AAPL" } }).link.description, /followed there without an account/);
   assert.equal(label("list_research_shortlist", {}, { count: 0, items: [] }), "Open your saved Research Shortlist");
   assert.equal(label("get_corporate_calendar", {}, { calendars: [{ type: "listings", events: [{}] }] }), "Browse the full new-listings calendar");
   // The ETF screener cannot save a screen, so its link must not promise one.

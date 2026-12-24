@@ -82,7 +82,8 @@ before(async () => {
     // A pattern can also name the query (search=<ISIN>) to fail one lookup among many.
     const failure = failures.find(([pattern]) => pattern.test(url.pathname) || pattern.test(url.pathname + url.search));
     const [status, body] = failure
-      ? [failure[1], failure[1] === 429 ? { error: "quota_exceeded" } : { error: "upstream-secret at private.internal" }]
+      ? [failure[1], failure[1] === 429 ? { error: "quota_exceeded" }
+        : failure[1] === 403 ? { error: "terms_required", message: "left out" } : { error: "upstream-secret at private.internal" }]
       : respond(url, input);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -182,6 +183,14 @@ test("get_forward_estimates names a failed price read as the reason forward P/E 
   const { data } = await call("get_forward_estimates", { ticker: "TSLA" }, [[/^\/api\/prices\//, 503]]);
   assert.equal(data.derived.forwardPe, null);
   assert.ok(data.warnings.some((warning) => /^The latest price could not be loaded/.test(warning)));
+});
+
+test("prices whose terms are not accepted are named as such, never as an outage or as missing", async () => {
+  const { data } = await call("get_stock_metrics", { ticker: "TSLA" }, [[/\/prices\//, 403]]);
+  assert.equal(data.latestPrice, null);
+  assert.ok(data.valuation, "the other reads still answer");
+  assert.ok(data.warnings.some((warning) => /^The latest price could not be loaded: the terms of the price source/.test(warning)));
+  assert.ok(!data.warnings.some((warning) => /not reachable/.test(warning)));
 });
 
 test("ETF snapshot and fund lookups never turn a 429 into 'not found'", async () => {

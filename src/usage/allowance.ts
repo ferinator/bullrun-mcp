@@ -62,7 +62,7 @@ const reads = (limit: number) => `${limit.toLocaleString("en-US")} data reads`;
 /** What a caller can do next: an anonymous one can connect a free account for its own allowance. */
 function nextStep(signedIn: boolean): string {
   return signedIn
-    ? "The limit is the same for every account."
+    ? "Bullrun is free for everyone."
     : `[Connect a free account](${ACCOUNT_SETUP_URL}) in your AI app for an allowance of your own.`;
 }
 

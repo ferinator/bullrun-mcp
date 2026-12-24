@@ -138,6 +138,8 @@ export function registerGetEtfSnapshot(server: McpServer): void {
                       high: price.highPrice,
                       low: price.lowPrice,
                       volume: price.volume,
+                      ...(price.source ? { source: price.source } : {}),
+                      ...(price.delayNotice ? { delayNotice: price.delayNotice } : {}),
                     }
                   : null,
                 bid: null,
@@ -217,6 +219,8 @@ export function registerGetEtfSnapshot(server: McpServer): void {
           },
           dataQuality: {
             profileSource: profile?.source ?? null,
+            ...(price?.source ? { priceSource: price.source } : {}),
+            ...(price?.delayNotice ? { priceDelayNotice: price.delayNotice } : {}),
             units: {
               expenseRatioPct: "percentage_points",
               yieldTtmPct: "percentage_points",

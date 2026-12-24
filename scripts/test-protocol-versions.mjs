@@ -103,7 +103,7 @@ test('one endpoint serves current stateless MCP and existing session clients wit
   assert.equal(modern.transport.sessionId, undefined)
   assert.ok(legacy.transport.sessionId)
   const a = await modern.client.listTools(), b = await legacy.client.listTools()
-  assert.equal(a.tools.length, 48)
+  assert.equal(a.tools.length, 49)
   assert.deepEqual(a.tools.map(t => t.name).sort(), b.tools.map(t => t.name).sort())
   assert.doesNotMatch(JSON.stringify(a), /"\$ref"/)
   assert.equal((await modern.client.listPrompts()).prompts.length, 8)
@@ -129,11 +129,11 @@ test('modern schemas keep defaults, collection bounds and refinements before too
 test('modern research and compatibility routes preserve their distinct catalogs', async () => {
   const research = (await connect('/research/mcp')).client
   const tools = (await research.listTools()).tools
-  assert.equal(tools.length, 39)
+  assert.equal(tools.length, 40)
   assert.equal(tools.some(t => /portfolio|shortlist|capabilities/.test(t.name)), false)
   assert.deepEqual((await research.listPrompts()).prompts, [])
   const compatibility = (await connect('/legacy/mcp')).client
-  assert.equal((await compatibility.listTools()).tools.length, 52)
+  assert.equal((await compatibility.listTools()).tools.length, 53)
 })
 
 test('malformed and unsupported modern claims never fall into legacy session handling', async () => {
@@ -207,7 +207,7 @@ test('account auth is checked before discovery and concurrent modern requests ke
 test('modern marketplace discovery and research preserve gateway credentials and account isolation', async () => {
   const headers = { 'x-mcprush-token': gatewayToken }
   const discovery = (await connect('/mcprush/mcp', headers)).client
-  assert.equal((await discovery.listTools()).tools.length, 39)
+  assert.equal((await discovery.listTools()).tools.length, 40)
   await assert.rejects(discovery.callTool({ name: 'get_company_data_coverage', arguments: { ticker: 'AAPL' } }))
   const market = (await connect('/mcprush/mcp', { ...headers, 'x-mcprush-listing': 'protocol-listing',
     'x-mcprush-install': 'protocol-installation', authorization: 'Bearer buyer-credential' })).client
@@ -232,7 +232,7 @@ test('stdio entry serves modern pinned and legacy SDK clients from the same shar
     try {
       await client.connect(transport)
       if (!legacy) assert.equal(client.getProtocolEra(), 'modern')
-      assert.equal((await client.listTools()).tools.length, 48)
+      assert.equal((await client.listTools()).tools.length, 49)
       assert.equal(payload(await client.callTool({ name: 'screen_stocks', arguments: { action: 'list_presets' } })).action, 'list_presets')
     } finally { await client.close() }
   }

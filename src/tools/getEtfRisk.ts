@@ -10,6 +10,7 @@ import {
   pricesAscending,
 } from "./etfAnalytics.js";
 import { toolResult, type EtfPrice } from "./etfData.js";
+import { priceAttribution } from "./stockPriceHistoryData.js";
 
 const inputSchema = {
   ticker: z.string().min(1).describe("Exact Bullrun ETF listing ticker."),
@@ -60,7 +61,9 @@ export function registerGetEtfRisk(server: McpServer): void {
         const benchmarkPrices = pricesAscending(benchmarkRead.data, startDate);
         const risk = calculatePriceRisk(fundPrices, args.riskFreeRatePct);
         const relative = benchmarkTicker ? benchmarkRisk(fundPrices, benchmarkPrices) : null;
+        const attribution = priceAttribution([...fundPrices, ...benchmarkPrices]);
         const warnings: string[] = [
+          ...(attribution.priceDelayNotice ? [attribution.priceDelayNotice] : []),
           "Metrics use close-price returns and exclude distributions, taxes, trading costs, and historical NAV.",
         ];
         if (risk.observations < 20) warnings.push("Fewer than 20 return observations are available; risk estimates are not statistically robust.");
@@ -81,6 +84,7 @@ export function registerGetEtfRisk(server: McpServer): void {
             returnObservations: risk.observations,
             startDate: risk.startDate,
             endDate: risk.endDate,
+            ...attribution,
             benchmarkTicker,
             benchmarkPriceRows: benchmarkPrices.length,
           },

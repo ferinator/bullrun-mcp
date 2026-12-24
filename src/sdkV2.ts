@@ -2,23 +2,35 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer as ModernMcpServer, type ServerContext, type StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import type { McpServer as LegacyMcpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import { createMcpServer, type McpServerOptions } from "./mcpServer.js";
+import { listedTools } from "./tools/mergedTools.js";
 
 /**
- * The catalog's Zod 3 validators remain authoritative during the SDK migration.
+ * The catalog's Zod validators remain authoritative during the SDK migration.
  * Standard Schema keeps their defaults/refinements, while JSON Schema advertises
  * the same inputs to v2. No v1 protocol or transport objects enter the v2 server.
+ * The JSON Schema is the input side (defaulted fields stay optional), as draft-07
+ * with every reused schema inlined, matching what zod-to-json-schema emitted.
+ * Plain objects keep additionalProperties: false as before: unknown keys are
+ * stripped anyway, and strict tool-calling clients expect closed objects.
  */
 export function standardSchema(schemaOrShape: unknown): StandardSchemaWithJSON {
   const schema = schemaOrShape instanceof z.ZodType
     ? schemaOrShape : z.object(schemaOrShape as z.ZodRawShape);
   let json: Record<string, unknown> | undefined;
-  const jsonSchema = () => json ??= zodToJsonSchema(schema, { $refStrategy: "none" }) as Record<string, unknown>;
+  const jsonSchema = () => json ??= z.toJSONSchema(schema, {
+    target: "draft-7", io: "input", reused: "inline", unrepresentable: "any",
+    override: ({ zodSchema, jsonSchema: out }) => {
+      const def = zodSchema._zod.def;
+      if (def.type === "object" && def.catchall === undefined && out.additionalProperties === undefined) {
+        out.additionalProperties = false;
+      }
+    },
+  }) as Record<string, unknown>;
   return {
     "~standard": {
       version: 1,
-      vendor: "bullrun-zod3",
+      vendor: "bullrun-zod",
       validate: async (value) => {
         const result = await schema.safeParseAsync(value);
         return result.success ? { value: result.data } : { issues: result.error.issues };
@@ -46,6 +58,18 @@ export function createModernMcpServer(options: McpServerOptions = {}): ModernMcp
   createMcpServer(options, (identity, serverOptions) => {
     modern = new ModernMcpServer(identity, serverOptions);
     const server = modern;
+    // Merged tools stay callable and are left out of the list, as on the session path.
+    type Handler = (...args: unknown[]) => unknown;
+    const protocol = server.server as unknown as { setRequestHandler: (method: unknown, ...rest: unknown[]) => unknown };
+    const setRequestHandler = protocol.setRequestHandler.bind(protocol);
+    protocol.setRequestHandler = (method, ...rest) => {
+      const handler = rest[rest.length - 1];
+      if (method !== "tools/list" || typeof handler !== "function") return setRequestHandler(method, ...rest);
+      return setRequestHandler(method, ...rest.slice(0, -1), async (...args: unknown[]) => {
+        const result = await (handler as Handler)(...args) as { tools?: Array<{ name?: unknown }> };
+        return { ...result, tools: listedTools(result.tools) };
+      });
+    };
     const getClientVersion = server.server.getClientVersion.bind(server.server);
     server.server.getClientVersion = () => requestClient.getStore() ?? getClientVersion();
     for (const [method, schemaKeys] of [["registerTool", ["inputSchema", "outputSchema"]],

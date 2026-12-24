@@ -32,6 +32,18 @@ interface CalendarRow {
   ipoDate?: unknown;
   source?: unknown;
   fetchedAt?: unknown;
+  eventDateEnd?: unknown;
+  datePrecision?: unknown;
+  sourceUrl?: unknown;
+  reportLabel?: unknown;
+}
+
+const PRECISIONS = new Set(["day", "range", "month"]);
+
+/** An earnings date's precision: a day, a window (eventDate to eventDateEnd) or a month. */
+function precision(value: unknown): "day" | "range" | "month" {
+  const candidate = text(value, 8);
+  return candidate && PRECISIONS.has(candidate) ? candidate as "day" | "range" | "month" : "day";
 }
 
 const inputSchema = {
@@ -42,7 +54,7 @@ const inputSchema = {
   listingMonths: z.number().int().min(1).max(60).default(12)
     .describe("Trailing months for recent listings. A nonblank q makes the backend search 60 months regardless of this value."),
   q: z.string().trim().max(100).optional()
-    .describe("Optional case-insensitive ticker or company-name contains search, also matched with spaces removed. This is not an exact ticker filter. A Yahoo-style symbol whose listing Bullrun stores in another form (BMW.DE as BMW, 7203.T as 7203) is searched under the stored ticker. A nonblank search widens earnings/ex-dividend to 120 days and listings to 60 months. % and _ act as search wildcards."),
+    .describe("Optional case-insensitive ticker or company-name contains search, also matched with spaces removed. This is not an exact ticker filter. An exchange-suffixed symbol whose listing Bullrun stores in another form (BMW.DE as BMW, 7203.T as 7203) is searched under the stored ticker. A nonblank search widens earnings/ex-dividend to 120 days and listings to 60 months. % and _ act as search wildcards."),
   minCapUsd: z.number().finite().min(0).max(1_000_000_000_000_000).optional()
     .describe("Optional minimum market capitalization in USD. Omit to retain API defaults: 50 million for earnings/ex-dividend and zero for listings. Listings with unknown market cap are retained even with a positive floor."),
   limit: z.number().int().min(1).max(100).default(25)
@@ -78,13 +90,25 @@ function event(row: CalendarRow, type: CalendarType): Record<string, unknown> | 
     source: text(row.source, 80),
     sourceFetchedAt: text(row.fetchedAt, 64),
   };
-  if (type === "earnings") return {
-    ...common,
-    timeHint: text(row.timeHint, 40),
-    epsEstimate: number(row.epsEstimate),
-    revenueEstimate: number(row.revenueEstimate),
-    estimateCurrency: null,
-  };
+  if (type === "earnings") {
+    const datePrecision = precision(row.datePrecision);
+    const eventDateEnd = datePrecision === "day" ? null : date(row.eventDateEnd);
+    const reportLabel = text(row.reportLabel, 160);
+    return {
+      ...common,
+      // The window a date is known to, as the API stores it (V206): an issuer's month, a
+      // provider's or filing-rhythm window, or a day. An estimate says so in reportLabel.
+      datePrecision,
+      eventDateEnd,
+      reportLabel,
+      estimated: reportLabel !== null && /estimat/i.test(reportLabel),
+      sourceUrl: text(row.sourceUrl, 500),
+      timeHint: text(row.timeHint, 40),
+      epsEstimate: number(row.epsEstimate),
+      revenueEstimate: number(row.revenueEstimate),
+      estimateCurrency: null,
+    };
+  }
   if (type === "ex_dividend") return {
     ...common,
     exDate: eventDate,
@@ -99,7 +123,7 @@ export function registerGetCorporateCalendar(server: McpServer): void {
   server.registerTool("get_corporate_calendar", {
     title: "Get corporate calendar",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    description: "Read stored upcoming earnings and ex-dividend dates, plus recent equity listings. Supports ticker/company search and explicit effective windows, market-cap filters, native listing quote currencies, available source metadata and partial coverage. Recent first-trade dates are not confirmed IPOs or an upcoming IPO schedule. Calendar dates and estimates can change; missing events mean unknown coverage, never proof that no event exists. Read-only; at most three calendar requests, plus a ticker lookup when q carries a Yahoo exchange suffix.",
+    description: "Read stored upcoming earnings and ex-dividend dates, plus recent equity listings. Supports ticker/company search and explicit effective windows, market-cap filters, native listing quote currencies, available source metadata and partial coverage. Recent first-trade dates are not confirmed IPOs or an upcoming IPO schedule. Calendar dates and estimates can change; missing events mean unknown coverage, never proof that no event exists. Read-only; at most three calendar requests, plus a ticker lookup when q carries an exchange suffix.",
     inputSchema,
     outputSchema: {
       requestedTypes: z.array(z.enum(TYPES)), retrievedAt: z.string(),
@@ -117,7 +141,7 @@ export function registerGetCorporateCalendar(server: McpServer): void {
       const typed = args.q?.trim() || null;
       const warnings: string[] = [];
       // A contains search already finds 6324.T for "6324", but not BMW for "BMW.DE" or 7203
-      // for "7203.T". A Yahoo-suffixed symbol the resolver maps to another stored ticker is
+      // for "7203.T". A suffixed symbol the resolver maps to another stored ticker is
       // searched under that ticker; anything else is searched as typed.
       let q = typed;
       if (typed && /^[A-Z0-9][A-Z0-9^=_-]{0,30}\.[A-Z]{1,3}$/i.test(typed)) {
@@ -175,7 +199,8 @@ export function registerGetCorporateCalendar(server: McpServer): void {
           windows: "Earnings/ex-dividend use the API server's local date through date + effectiveDays, both inclusive. Recent listings use first-trade dates on or after the API server's local date minus effectiveMonths; the backend does not impose a separate upper date bound. Exact server window dates are not returned by the API.",
           currencies: "quoteCurrency is the stock listing's native quote currency, including minor units such as GBX. The API does not identify earnings estimate or dividend-amount currencies, so estimateCurrency/amountCurrency remain unknown; do not assume they equal quoteCurrency. Monetary values are returned without FX conversion or unit rescaling. marketCapUsd is the backend's USD-converted market-cap estimate, not the currency of event amounts.",
           sources: "source/sourceFetchedAt are included only when returned by the API; missing source metadata is unknown. retrievedAt is the MCP retrieval time, not the source refresh time.",
-          listings: "The listings calendar contains recent primary listings classified as EQUITY or unclassified, not ETF launches. firstTradeDate comes from the backend's ipoDate (Yahoo first-trade history); it does not confirm an IPO, listing transaction type or future offering. Unknown market caps remain eligible even when minCapUsd is positive.",
+          earningsDates: "datePrecision says how well an earnings date is known: day, range (eventDate to eventDateEnd, both inclusive) or month (eventDate is the first day; the day is not confirmed). reportLabel names the report where stored, and a label saying the date is estimated (estimated: true) means it was projected from the company's past filing dates, not announced. sourceUrl, where present, links the filing or the issuer's calendar.",
+          listings: "The listings calendar contains recent primary listings classified as EQUITY or unclassified, not ETF launches. firstTradeDate comes from the backend's ipoDate (first-trade history); it does not confirm an IPO, listing transaction type or future offering. Unknown market caps remain eligible even when minCapUsd is positive.",
           ordering: "Earnings/ex-dividend: earliest date first, then larger USD market cap. Listings: newest first-trade date first, then larger USD market cap. Results are capped separately for each calendar.",
         },
         warnings,

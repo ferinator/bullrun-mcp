@@ -39,21 +39,25 @@ function trendSummary(trend: number[] | undefined): Record<string, number> | nul
 
 const inputSchema = {
   sections: z.array(z.enum(SECTIONS)).min(1).optional()
-    .describe("Sections to return. headline = global GDP/inflation/debt, oil, gold, DXY, US 10Y, 2s10s curve, VIX, EUR/USD, Bitcoin, policy-rate average, OECD unemployment, US jobless claims; indices = 19 world equity indices (live intraday level when a market is open); rates = six major central-bank policy rates + upcoming rate decisions; yields = 16 sovereign 10Y yields; currencies = 20 FX pairs; commodities = Brent, WTI, natural gas, gold, copper; calendar = upcoming high-impact economic releases; news = market headlines; us_housing = US housing-market balance (months' supply, inventory, price cuts). Default: everything except news and us_housing."),
+    .describe("Sections to return. headline = global GDP/inflation/debt, oil, gold, the broad dollar index, US 10Y, 2s10s curve, VIX, EUR/USD, Bitcoin, policy-rate average, OECD unemployment, US jobless claims; indices = 19 world equity indices (live intraday level when a market is open); rates = six major central-bank policy rates + upcoming rate decisions; yields = 16 sovereign 10Y yields; currencies = 20 FX pairs; commodities = Brent, WTI, natural gas, gold, copper; calendar = upcoming high-impact economic releases; news = market headlines; us_housing = US housing-market balance (months' supply, inventory, price cuts). Default: everything except news and us_housing."),
   newsLimit: z.number().int().min(1).max(50).default(8)
     .describe("Headlines to return when the news section is requested."),
 };
 
 /**
  * Where a row's numbers come from and how fresh that source can be, from its history
- * code. FX and oil/gas rows take whichever of the FRED series and its daily Yahoo twin
- * has the newer observation (datacrawler-macro's catalog fallback_series).
+ * code. FX rows take whichever of the H.10 series and its ECB twin has the newer
+ * observation (datacrawler-macro's catalog fallback_series). Oil, gas, gold and copper
+ * come from open publishers; daily futures data stands in only while one of them is
+ * well behind (catalog YAHOO_STANDINS, WP-09d), and the row's history follows it.
  */
 function seriesCadence(historyCode: string | null | undefined): string | null {
   if (!historyCode) return null;
-  if (historyCode.startsWith("YAHOO_")) return "Yahoo, daily";
-  if (/^DEX/.test(historyCode)) return "FRED H.10 (weekly release) or Yahoo daily, whichever is newer";
-  if (/^DCOIL|^DHHNG/.test(historyCode)) return "FRED/EIA (a few days' lag) or Yahoo futures daily, whichever is newer";
+  if (historyCode.startsWith("MKT_")) return "Daily market data";
+  if (historyCode.startsWith("WB_")) return "World Bank Pink Sheet, monthly average";
+  if (historyCode === "DTWEXBGS") return "Federal Reserve H.10 broad dollar index (weekly release)";
+  if (/^DEX/.test(historyCode)) return "Federal Reserve H.10 (weekly release) or ECB reference rates, whichever is newer";
+  if (/^DCOIL|^DHHNG/.test(historyCode)) return "US Energy Information Administration spot prices (updated weekly)";
   return null;
 }
 
@@ -64,7 +68,7 @@ export function registerGetGlobalMarketsOverview(server: McpServer): void {
       title: "Get global markets overview",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Bullrun's Global Markets dashboard in one call: world equity indices (S&P 500, Nasdaq-100, MSCI World, DAX, FTSE 100, Nikkei, Hang Seng, Nifty...), central-bank policy rates and next rate decisions (Fed, ECB, BoE, BoJ, SNB, BoC), 16 sovereign 10-year yields, 20 FX pairs, oil/gas/gold/copper, headline macro tiles (global GDP growth, inflation, debt/GDP, VIX, DXY, 2s10s curve, US jobless claims), the upcoming economic calendar, market news and the US housing balance. Each row carries a historyCode for get_macro_history. Use for \"how are markets doing today\", \"what's the macro backdrop\", \"where are rates/yields\", \"what's on the calendar this week\" or a morning briefing. Daily closes, with live intraday index levels while markets are open. Read-only.",
+        "Bullrun's Global Markets dashboard in one call: world equity indices (S&P 500, Nasdaq-100, MSCI World, DAX, FTSE 100, Nikkei, Hang Seng, Nifty...), central-bank policy rates and next rate decisions (Fed, ECB, BoE, BoJ, SNB, BoC), 16 sovereign 10-year yields, 20 FX pairs, oil/gas/gold/copper, headline macro tiles (global GDP growth, inflation, debt/GDP, VIX, the broad dollar index, 2s10s curve, US jobless claims), the upcoming economic calendar, market news and the US housing balance. Each row carries a historyCode for get_macro_history. Use for \"how are markets doing today\", \"what's the macro backdrop\", \"where are rates/yields\", \"what's on the calendar this week\" or a morning briefing. Daily closes, with live intraday index levels while markets are open. Read-only.",
       inputSchema,
     },
     async (args) => {
@@ -158,7 +162,7 @@ export function registerGetGlobalMarketsOverview(server: McpServer): void {
             && [...((out.currencies as Array<{ source: string | null }> | undefined) ?? []),
               ...((out.commodities as Array<{ source: string | null }> | undefined) ?? [])]
               .some((row) => row.source?.endsWith("whichever is newer"))) {
-          warnings.push("Rows whose source says \"whichever is newer\" show the fresher of a FRED series and its daily Yahoo twin. For FX and natural gas the historyCode is the FRED series, so get_macro_history can end before the row's value (H.10 FX is a weekly release); oil history follows the fresher source. The DXY tile is ICE's dollar index from Yahoo, daily; the headline context field gives each tile's latest observation dates.");
+          warnings.push("Rows whose source says \"whichever is newer\" show the fresher of the Fed's weekly H.10 rate and the ECB's daily reference rate; their history follows the same pick. Gold and copper are monthly averages, so their change is month on month. The dollar tile is the Fed's broad dollar index, not ICE's DXY; the headline context field gives each tile's latest observation dates.");
         }
 
         if (sections.has("calendar")) {

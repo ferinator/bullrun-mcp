@@ -46,6 +46,8 @@ interface Price {
   highPrice: number | null;
   lowPrice: number | null;
   volume: number | null;
+  source?: string | null;
+  delayNotice?: string | null;
 }
 
 function toEtfSummary(row: Stock): Record<string, unknown> {
@@ -108,6 +110,8 @@ function toPricePayload(price: Price): Record<string, unknown> {
     high: price.highPrice,
     low: price.lowPrice,
     volume: price.volume,
+    ...(price.source ? { source: price.source } : {}),
+    ...(price.delayNotice ? { delayNotice: price.delayNotice } : {}),
   };
 }
 

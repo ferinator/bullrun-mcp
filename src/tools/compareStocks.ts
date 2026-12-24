@@ -52,9 +52,19 @@ interface Valuation {
   marketCap: number | null;
   peRatio: number | null;
   dividendYield: number | null;
+  /** "rolled-forward" when the API moved an older snapshot's market cap and P/E to the latest close, else "snapshot". */
+  basis?: string | null;
+  /** The vendor snapshot's own date; tradeDate is the close the figures are at. */
+  snapshotDate?: string | null;
 }
 
-interface Price { ticker: string; tradeDate: string | null; closePrice: number | null }
+interface Price {
+  ticker: string;
+  tradeDate: string | null;
+  closePrice: number | null;
+  source?: string | null;
+  delayNotice?: string | null;
+}
 interface ModelSummary { results: Partial<Record<ModelKey, MlScore>> }
 interface RiskPreview { dials: RiskDialCluster | null }
 type Source = "identity" | "financials" | "price" | "valuation" | "models" | "risk";
@@ -65,7 +75,7 @@ const inputSchema = {
   tickers: z.array(z.string().trim().min(1).max(40)).min(2).max(5)
     .describe("Two to five distinct Bullrun stock tickers, e.g. AAPL, BMW, NESN, 6324.T or 7203. " + TICKER_CONVENTION + " Company names are not accepted here."),
   include: z.array(z.enum(MODULES)).min(1).max(4).default([...MODULES])
-    .describe("Selected compact modules. Fundamentals and quality use the latest usable ANNUAL fiscal year only; valuation includes stored multiples and Bullrun model context; risk includes measured dials."),
+    .describe("Selected compact modules. Fundamentals and quality use the latest usable ANNUAL fiscal year only; valuation includes the latest multiples (market cap and P/E at the latest close; basis \"rolled-forward\" names the older snapshot they were moved from) and Bullrun model context; risk includes measured dials."),
 };
 
 function value(n: number | null | undefined): number | null {
@@ -164,7 +174,7 @@ export function registerCompareStocks(server: McpServer): void {
   server.registerTool("compare_stocks", {
     title: "Compare stocks",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    description: "Compare two to five stock tickers in one compact structured response: annual fundamentals and growth, quality ratios, stored valuation and Bullrun model context, and measured risk dials. Reports each fiscal year, source date, native quote/reporting currency and missing coverage. No currency conversion, quarterly-to-annual substitution, buy/sell ranking or generated research. Read-only.",
+    description: "Compare two to five stock tickers in one compact structured response: annual fundamentals and growth, quality ratios, the latest valuation and Bullrun model context, and measured risk dials. Reports each fiscal year, source date, native quote/reporting currency and missing coverage. No currency conversion, quarterly-to-annual substitution, buy/sell ranking or generated research. Read-only.",
     inputSchema,
     outputSchema: {
       tickers: z.array(z.string()), requestedModules: z.array(z.enum(MODULES)), retrievedAt: z.string(),
@@ -283,8 +293,17 @@ export function registerCompareStocks(server: McpServer): void {
             quoteCurrency: text(stock.currency, 12), sector: text(stock.sector, 80), industry: text(stock.industry),
             country: text(stock.country, 80), primaryTicker: text(stock.primaryTicker, 40) } : null,
         };
+        if (price?.delayNotice && !warnings.includes(price.delayNotice)) warnings.push(price.delayNotice);
         if (include.includes("fundamentals")) row.fundamentals = nonStock ? null : {
-          latestPrice: price ? { close: tidy(price.closePrice), asOfDate: text(price.tradeDate, 40), quoteCurrency: text(stock?.currency, 12) } : null,
+          latestPrice: price
+            ? {
+                close: tidy(price.closePrice),
+                asOfDate: text(price.tradeDate, 40),
+                quoteCurrency: text(stock?.currency, 12),
+                ...(price.source ? { source: price.source } : {}),
+                ...(price.delayNotice ? { delayNotice: price.delayNotice } : {}),
+              }
+            : null,
           annual: latest ? { basis: financialBasis(latest), revenue: value(latest.revenue), netIncome: value(latest.netIncome),
             dilutedEps: tidy(latest.dilutedEps), operatingCashflow: value(latest.operatingCashflow), freeCashflow: value(latest.freeCashflow),
             totalDebt: value(latest.totalDebt), cash: value(latest.cashAndCashEquivalents),
@@ -294,7 +313,11 @@ export function registerCompareStocks(server: McpServer): void {
         };
         if (include.includes("quality")) row.quality = !nonStock && latest ? quality(latest) : null;
         if (include.includes("valuation")) row.valuation = nonStock ? null : {
-          latest: valuation ? { asOfDate: text(valuation.tradeDate, 40), marketCap: value(valuation.marketCap), marketCapCurrency: null,
+          latest: valuation ? { asOfDate: text(valuation.tradeDate, 40),
+            ...(valuation.basis === "rolled-forward" && valuation.snapshotDate
+              ? { basis: "rolled-forward", snapshotDate: text(valuation.snapshotDate, 40) }
+              : valuation.basis === "snapshot" ? { basis: "snapshot" } : {}),
+            marketCap: value(valuation.marketCap), marketCapCurrency: null,
             peRatio: tidy(valuation.peRatio, 5), dividendYieldPct: tidy(valuation.dividendYield, 5) } : null,
           models,
         };
@@ -326,7 +349,7 @@ export function registerCompareStocks(server: McpServer): void {
           currencies: "No FX conversion. Quote currencies are native listing price units (including minor-unit currencies such as GBX). Statement amounts use the reporting currency supplied by the API, which can fall back to listing currency when missing upstream. Market-cap currency is not supplied by the valuation endpoint and is left unknown.",
           annualBasis: "Latest annual row (fiscalQuarter=0) with operating data; no TTM or quarterly substitution. Fiscal-year labels do not identify calendar period ends. API annual rows may include rollups of complete quarterly data. Amounts are already absolute units; reportingScale is not applied again.",
           ratios: "Pct values are percentage points; other ratios are multiples. ROE/ROA/ROIC use fiscal-year-end balances, not average balances. ROIC = operating income * (1 - reported effective tax rate) / (debt + equity - cash); no tax fallback, missing cash is unknown, and nonpositive denominators are excluded. YoY revenue growth requires consecutive fiscal years in the same known currency.",
-          ...(include.includes("valuation") ? { valuation: VALUATION_CAVEAT, dividendYield: "Latest stored dividend yield in percentage points, resolved to trailing-12-month paid dividends by the API." } : {}),
+          ...(include.includes("valuation") ? { valuation: VALUATION_CAVEAT, multiples: "Market cap and P/E at the latest close. When the vendor's newest snapshot is older, the API moves both there on the snapshot's share count and EPS (basis rolled-forward, snapshotDate the snapshot's date); a results release after the snapshot is not in them yet.", dividendYield: "Latest stored dividend yield in percentage points, resolved to trailing-12-month paid dividends by the API." } : {}),
           ...(include.includes("risk") ? { risk: RISK_METHOD_NOTE } : {}),
         },
         warnings: ["Absolute amounts in different or unknown currencies are not normalized; fiscal calendars and source dates can differ. No metric leaders or investment recommendations are computed.", ...warnings],

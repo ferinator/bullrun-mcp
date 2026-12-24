@@ -17,6 +17,16 @@ const inputSchema = {
     .describe("true (default) = only real movements. false also includes band changes caused purely by a category starting or stopping scoring (coverage changes, flagged basisChanged)."),
 };
 
+export interface RiskMoversArgs {
+  days: number;
+  direction: "all" | "worsening" | "improving";
+  limit: number;
+  minMarketCapUsd?: number;
+  stableBasisOnly: boolean;
+  sector?: string;
+  country?: string;
+}
+
 /** The most movers /risk-movers returns in one call. */
 const UPSTREAM_MAX = 100;
 
@@ -33,8 +43,21 @@ export function registerGetRiskMovers(server: McpServer): void {
     async (args) => {
       try {
         requirePublicScope("read:market");
+        return toolResult(await readRiskMovers(args));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { isError: true, content: [{ type: "text", text: `get_risk_movers failed: ${msg}` }] };
+      }
+    },
+  );
+}
+
+/** Companies that changed risk band, for this tool and for screen_risk_board's changedWithinDays. */
+export async function readRiskMovers(args: RiskMoversArgs): Promise<Record<string, unknown>> {
         // Over-fetch when filtering so a one-sided or size-floored view still fills `limit`.
-        const filtering = args.direction !== "all" || args.minMarketCapUsd != null;
+        const same = (stored: unknown, wanted: string | undefined) => !wanted?.trim()
+          || String(stored ?? "").toLowerCase() === wanted.trim().toLowerCase();
+        const filtering = args.direction !== "all" || args.minMarketCapUsd != null || !!args.sector?.trim() || !!args.country?.trim();
         const fetchLimit = filtering ? UPSTREAM_MAX : args.limit;
         const rows = await bullrunGet<RiskBoardEntry[]>("/api/company-intelligence/risk-movers", {
           days: args.days,
@@ -42,6 +65,7 @@ export function registerGetRiskMovers(server: McpServer): void {
           stableBasisOnly: args.stableBasisOnly,
         });
         const matching = (rows ?? []).filter((r) => {
+          if (!same(r.sector, args.sector) || !same(r.country, args.country)) return false;
           if (args.minMarketCapUsd != null && !(r.marketCapUsd != null && r.marketCapUsd >= args.minMarketCapUsd)) return false;
           if (args.direction === "all") return true;
           const delta = r.delta ?? ((r.score ?? 0) - (r.priorScore ?? 0));
@@ -50,7 +74,7 @@ export function registerGetRiskMovers(server: McpServer): void {
         const filtered = matching.slice(0, args.limit);
         const capped = filtering && (rows?.length ?? 0) >= UPSTREAM_MAX && matching.length < args.limit;
 
-        return toolResult({
+        return {
           days: args.days,
           direction: args.direction,
           stableBasisOnly: args.stableBasisOnly,
@@ -66,11 +90,5 @@ export function registerGetRiskMovers(server: McpServer): void {
               ? [`Filters were applied to the ${UPSTREAM_MAX} movers the API returns at most; more qualifying companies may exist beyond them.`]
               : []),
           ],
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return { isError: true, content: [{ type: "text", text: `get_risk_movers failed: ${msg}` }] };
-      }
-    },
-  );
+        };
 }

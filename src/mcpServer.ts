@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { registerScreenStocks } from "./tools/screenStocks.js";
 import { registerSearchStocks } from "./tools/searchStocks.js";
 import { registerScreenStockPresets } from "./tools/screenStockPresets.js";
@@ -51,16 +52,23 @@ import { registerGetValuationModel } from "./tools/getValuationModel.js";
 import { registerScreenValuationModel } from "./tools/screenValuationModel.js";
 import { registerPrompts } from "./prompts.js";
 import { addPlatformLinks } from "./tools/platformLinks.js";
+import { strictToolInput } from "./tools/strictInput.js";
+import { listedTools } from "./tools/mergedTools.js";
+import { registerGetDividendHistory } from "./tools/getDividendHistory.js";
+import { registerGetInsiderTrades } from "./tools/getInsiderTrades.js";
+import { registerGetStockEtfHolders } from "./tools/getStockEtfHolders.js";
+import { registerAnalyzeBasket } from "./tools/analyzeBasket.js";
 import { instrumentMcpTools } from "./usage/invocations.js";
 import { boundMarketplaceResults } from "./gateway/mcprush.js";
 import { SERVER_VERSION } from "./version.js";
 import { registerResearchShortlist } from "./tools/researchShortlist.js";
 
-const RESEARCH_GUIDANCE = [
-  "Resolve company names, ISINs and ambiguous listings with search_stocks before exact-ticker research. Use screen_stocks (action=list_presets or preset) for discovery, find_stock_peers for peers, and compare_stocks for 2-5 stocks.",
-  "Check get_company_data_coverage before optional research. All results use stored data: report source dates, periods, currencies, coverage and warnings. Daily prices are not live quotes or verified adjusted total returns. Missing data is unknown, never zero or synthesized. Estimates, curated KPIs and US transcripts have limited coverage; do not promise them before checking.",
-  "Risk bands and model valuation/relative-forecast signals describe measurements, not investment recommendations, price targets or expected returns. A dark risk dial is unmeasured. Changes in formulas or coverage alone do not establish business deterioration. Cached relationships are incomplete; shared counterparties do not quantify hypothetical losses. Recent first-trade listings are not a confirmed IPO calendar.",
-].join(" ") + " ";
+/**
+ * Server instructions. Claude Code reads the first 2,048 characters and drops the rest, so the
+ * longest version stays under that (test-instructions.mjs). What one tool needs to say belongs
+ * in that tool's description; this is only how to choose a tool and how to read any result.
+ */
+export const MAX_INSTRUCTIONS = 2_048;
 
 export interface McpServerOptions {
   /** No account, portfolio, draft or shortlist tools and no prompts: every tool works anonymously. */
@@ -79,48 +87,103 @@ export type McpServerFactory = (
   options: { instructions: string; maxToolInputElements: number },
 ) => McpServer;
 
-/** Neutral description of the continuation links platformLinks.ts adds to results. */
-const PLATFORM_LINK_NOTE = "Results may include an optional platformLink (label, url and description) and resource_link to the same view on bull-run.org; the description states which settings the page does not reproduce. ";
-const ETF_GUIDANCE = [
-  "For ETFs, use screen_etfs for whole-universe rankings or holdingSearch look-through, search_etfs for known funds, get_etf_filter_options for accepted categorical values, and get_etf_index_group for the cheapest funds tracking an index. Resolve ISINs and venue choices with get_etf_fund. Compare selected modules with compare_etfs; overlap is one of its modules.",
-  "Treat venue listings of the same fund as one holding, not diversification. Expense ratios and yields use percentage points, never fractions. Read holdings coverage: partial overlap is a lower bound. Unavailable data must not be invented, and filters exclude funds missing the required metric.",
-].join(" ") + " ";
-const RESEARCH_ROUTING = [
-  "Use get_stock_metrics for a snapshot, get_financial_history for annual/quarterly statements and growth (defaults to five fiscal years of annual rows), and focused quality, estimates, KPI, revenue, transcript or news tools for the requested evidence.",
-  "Use get_company_risk for current risk, get_company_risk_history for retained changes, and company relationship/exposure tools for cached counterparties. For macro research start with get_global_markets_overview; get_macro_history accepts returned historyCode values. A positive ML valuation gap means a multiple below the model-typical multiple, not a price forecast.",
-].join(" ") + " ";
-const PORTFOLIO_GUIDANCE = [
-  "For the user's own holdings, use account tools: list_portfolios when no portfolio is named, get_portfolio_context for holdings/value, and get_portfolio_analytics for risk, diversification or candidateTicker fit. Risk figures exclude holdings without sufficient history and renormalize over those analyzed; report the coverage gap. candidateTicker with includeLookThrough=true adds ETF look-through with separate coverage.",
-  "Use get_capabilities when identity, scopes, usage or capacity is unclear. Account access requires OAuth at https://mcp.bull-run.org/account/mcp. privacyMode=weights_only hides absolute money; full is the default.",
-  "create_portfolio_draft proposes a new paper portfolio; create_position_draft proposes additions. They save reviewable drafts and never change holdings until accepted in Bullrun. Prefer create_portfolio_from_positions for already-decided explicit holdings; preserve the basket verbatim. Draft features are available to free signed-in accounts within usage/capacity limits.",
-  "If a draft request is specific, proceed. Otherwise ask once, at most three multiple-choice questions with defaults: new portfolio style, region and size; additions need portfolio and number of ideas. Honor 'just pick for me' and do not re-ask supplied details.",
-  "save_research_shortlist saves only explicit user-selected tickers; list_research_shortlist reads them. Require write:shortlist/read:shortlist scopes respectively. Saving enables no monitoring or email.",
-].join(" ") + " ";
-const USAGE_GUIDANCE = "Official public, research and OAuth connections share 500 successful tool calls per rolling 24 hours, per free account or anonymous network. Each successful call counts once regardless of backend reads; failures use no allowance. Earlier calls leaving the window refill it. Follow retry guidance for pacing/capacity limits and relay allowance messages as given. Website and marketplace allowances are separate.";
+const CHOOSING = "Start with search_stocks to turn a company name or ISIN into a ticker, and get_etf_fund for a fund. "
+  + "Discover with screen_stocks, find_stock_peers, screen_etfs (cheapest, largest, or holding a company) and get_etf_index_group. "
+  + "One company: get_stock_metrics, get_financial_history, get_dividend_history, get_insider_trades, get_company_risk; get_company_data_coverage says what is stored. "
+  + "Side by side: compare_stocks, compare_etfs. A weighted mix of funds and stocks: analyze_basket. "
+  + "Macro: get_global_markets_overview first. ";
+const READING = "Report source dates, currencies, coverage and warnings. Prices are daily closes, not live quotes or total returns. "
+  + "Missing data is unknown, never zero; a dark risk dial is unmeasured. Risk bands and model valuation gaps describe measurements, not advice, price targets or expected returns. "
+  + "Fees and yields are percentage points. Several listings of one fund are one holding. "
+  + "Results may include an optional platformLink with an address to the same view on bull-run.org. ";
+const ACCOUNT = "The user's own data needs sign-in at https://mcp.bull-run.org/account/mcp: list_portfolios, get_portfolio_context (holdings and value), get_portfolio_analytics (risk, or a candidate's fit). privacyMode=weights_only hides amounts. "
+  + "create_portfolio_from_positions saves decided holdings: preserve the basket verbatim. create_portfolio_draft and create_position_draft propose, and never change holdings until accepted in Bullrun. "
+  + "If a draft request is vague, ask once, at most three choices with defaults. Shortlist tools need write:shortlist/read:shortlist; save only tickers the user picked. ";
+const LIMITS = "All Bullrun connections share 500 successful tool calls per rolling 24 hours, per free account or anonymous network; failed calls are free. Relay limit messages as given.";
 
 function instructionsFor(options: McpServerOptions): string {
   if (options.marketplace) {
-    return "Bullrun market research through mcprush. " + RESEARCH_GUIDANCE + ETF_GUIDANCE + RESEARCH_ROUTING + PLATFORM_LINK_NOTE +
-      "Research only: personal portfolios, drafts and account access require a separate Bullrun OAuth connection. Mcprush enforces subscription call allowances; tools may perform multiple backend reads.";
+    return "Bullrun market research through mcprush: stored data on global stocks, ETFs and macro. " + CHOOSING + READING +
+      "Research only: personal portfolios and drafts need a separate Bullrun connection. Mcprush enforces subscription call allowances.";
   }
-  const research = RESEARCH_GUIDANCE + ETF_GUIDANCE + RESEARCH_ROUTING + PLATFORM_LINK_NOTE;
   if (options.researchOnly) {
-    return "Bullrun public market research, readable without sign-in. " + research +
-      "Research tools only; no portfolio or account tools. " + USAGE_GUIDANCE;
+    return "Bullrun: stored data on global stocks, ETFs and macro, readable without sign-in. " + CHOOSING + READING + LIMITS;
   }
-  return "Bullrun market-data and portfolio tools. " + research + PORTFOLIO_GUIDANCE + USAGE_GUIDANCE;
+  return "Bullrun: stored data on global stocks, ETFs and macro, and the signed-in user's portfolios. " + CHOOSING + READING + ACCOUNT + LIMITS;
 }
 
-/** The Claude directory reads a tool's display name from annotations.title, not the top-level title. */
-function titleAnnotations(server: McpServer): void {
+/**
+ * What every registration gets. The Claude directory reads a tool's display name from
+ * annotations.title, not the top-level title; filter tools refuse arguments they do not have.
+ */
+function completeRegistrations(server: McpServer): void {
   type RegisterTool = (name: string, config: Record<string, unknown>, callback: unknown) => unknown;
   const register = server.registerTool.bind(server) as unknown as RegisterTool;
   const registerWithTitle: RegisterTool = (name, config, callback) => {
     const annotations = (config.annotations ?? {}) as Record<string, unknown>;
-    return register(name, typeof config.title === "string" && annotations.title === undefined
-      ? { ...config, annotations: { ...annotations, title: config.title } } : config, callback);
+    const inputSchema = strictToolInput(name, config.inputSchema);
+    return register(name, {
+      ...config,
+      ...(inputSchema === undefined ? {} : { inputSchema }),
+      ...(typeof config.title === "string" && annotations.title === undefined
+        ? { annotations: { ...annotations, title: config.title } } : {}),
+    }, callback);
   };
   server.registerTool = registerWithTitle as unknown as typeof server.registerTool;
+}
+
+/** Keys whose values are maps from a name to a schema, not schemas themselves. */
+const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions"]);
+/** Keys whose values are data (defaults, constants), never walked as schemas. */
+const DATA_KEYWORDS = new Set(["default", "const", "enum", "examples"]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Copy of a JSON Schema in which every plain object is closed. A node of type
+ * "object" with no additionalProperties is a Zod object that strips unknown
+ * keys; records, catch-alls and loose objects already state their own
+ * additionalProperties and keep it. A top-level schema with no properties stays
+ * open (the SDK's placeholder for tools without inputs, open before as well).
+ * Builds new objects: the SDK shares that placeholder between tools.
+ */
+export function closeInputObjects(schema: unknown, top = true): unknown {
+  if (Array.isArray(schema)) return schema.map(item => closeInputObjects(item, false));
+  if (!isRecord(schema)) return schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (SCHEMA_MAPS.has(key) && isRecord(value)) {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, closeInputObjects(sub, false)]));
+    } else {
+      out[key] = DATA_KEYWORDS.has(key) ? value : closeInputObjects(value, false);
+    }
+  }
+  const empty = !isRecord(out.properties) || Object.keys(out.properties).length === 0;
+  if (out.type === "object" && out.additionalProperties === undefined && !(top && empty)) {
+    out.additionalProperties = false;
+  }
+  return out;
+}
+
+/**
+ * SDK 1.x converts the catalog's Zod 4 schemas itself, and on the input side it
+ * leaves plain objects open. Session clients (Claude and ChatGPT connectors, SDK
+ * clients) list tools through this server, and they saw closed objects while the
+ * catalog was on Zod 3. So its tools/list replies close them again, as sdkV2.ts
+ * does for the current SDK: unknown keys are stripped either way, and strict
+ * tool-calling clients expect closed objects. Merged tools are left out here too.
+ */
+function closeListedInputObjects(server: McpServer): McpServer {
+  type Handler = (request: unknown, extra: unknown) => unknown;
+  const protocol = server.server as unknown as { setRequestHandler: (schema: unknown, handler: Handler) => void };
+  const setRequestHandler = protocol.setRequestHandler.bind(protocol);
+  protocol.setRequestHandler = (schema, handler) => setRequestHandler(schema, schema !== ListToolsRequestSchema ? handler
+    : async (request, extra) => {
+      const result = await handler(request, extra) as { tools?: Array<Record<string, unknown>> };
+      return { ...result, tools: listedTools(result.tools)?.map(tool => ({ ...tool, inputSchema: closeInputObjects(tool.inputSchema) })) };
+    });
+  return server;
 }
 
 /**
@@ -134,7 +197,7 @@ function titleAnnotations(server: McpServer): void {
  */
 export function createMcpServer(
   requested: McpServerOptions = {},
-  buildServer: McpServerFactory = (identity, options) => new McpServer(identity, options),
+  buildServer: McpServerFactory = (identity, options) => closeListedInputObjects(new McpServer(identity, options)),
 ): McpServer {
   const options = { ...requested, researchOnly: requested.researchOnly || requested.marketplace };
   const server = buildServer(
@@ -145,7 +208,7 @@ export function createMcpServer(
     },
   );
 
-  titleAnnotations(server);
+  completeRegistrations(server);
   instrumentMcpTools(server);
   if (options.marketplace) boundMarketplaceResults(server);
   addPlatformLinks(server);
@@ -177,6 +240,10 @@ export function createMcpServer(
   registerGetStockMetrics(server);
   registerCompareStocks(server);
   registerGetFinancialHistory(server);
+  registerGetDividendHistory(server);
+  registerGetInsiderTrades(server);
+  registerGetStockEtfHolders(server);
+  registerAnalyzeBasket(server);
   registerGetQualityMoatMetrics(server);
   registerGetForwardEstimates(server, feeds);
   registerGetOperatingKpis(server);

@@ -37,12 +37,13 @@ Call `get_company_data_coverage` with `ticker`. It lists the datasets stored for
 
 ### 4. Optional reads (only when coverage says the data exists, or the user asks)
 
-- `get_revenue_breakdown`: segment or geography split.
+- `get_revenue_breakdown`: segment or geography split, plus operating metrics where stored.
+- `get_dividend_history`: yearly dividends per share, growth and cuts.
+- `get_insider_trades`: insiders' own open-market buys and sells (companies filing with the SEC). Facts, not a signal.
 - `get_forward_estimates`: consensus revenue and EPS where available. The first read can be empty while a refresh runs.
-- `get_operating_kpis`: domain KPIs. Coverage is limited.
 - `get_earnings_call_transcript`: US companies only. The first read can be empty while an import runs.
 - `get_corporate_calendar` with `q: ticker` and `include: ["earnings", "ex_dividend"]`: upcoming dates. Missing dates mean unknown.
-- `get_company_risk_history`: how the risk readings changed and which inputs changed. A change in formula or coverage is not a business change by itself.
+- `get_company_risk` with `include: ["history"]`: how the risk readings changed and which inputs changed. A change in formula or coverage is not a business change by itself.
 - `find_stock_peers`, then `compare_stocks` with the returned arguments: a classification-based peer table. Peers chosen by industry code are not verified competitors.
 
 ## Output: the dated summary

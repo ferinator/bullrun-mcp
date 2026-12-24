@@ -11,6 +11,9 @@ const record = (value: unknown): Row => value != null && typeof value === "objec
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.map(record) : [];
 const MAX_RESPONSE_BYTES = 200 * 1024;
 
+/** Stored risk runs of one company, for this tool and for get_company_risk's history module. */
+export type RiskHistoryArgs = { ticker: string; limit: number; detail: "summary" | "full" };
+
 export function registerGetCompanyRiskHistory(server: McpServer): void {
   server.registerTool("get_company_risk_history", {
     title: "Get company risk history and changes",
@@ -21,7 +24,11 @@ export function registerGetCompanyRiskHistory(server: McpServer): void {
       limit: z.number().int().min(1).max(30).default(3).describe("Latest stored run dates to return, oldest first; each date carries its change from the previous stored date. Retention and gaps vary. Full detail supports at most six dates."),
       detail: z.enum(["summary", "full"]).default("summary").describe("Summary keeps scores, explanations and up to three changed inputs per category; full includes stored input terms and all returned term changes."),
     },
-  }, async ({ ticker: rawTicker, limit, detail }) => {
+  }, readCompanyRiskHistory);
+}
+
+export async function readCompanyRiskHistory({ ticker: rawTicker, limit, detail }: RiskHistoryArgs):
+Promise<{ isError?: true; content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown> }> {
     try { requirePublicScope("read:market"); }
     catch { return { isError: true, content: [{ type: "text", text: 'get_company_risk_history requires the "read:market" scope.' }] }; }
     try {
@@ -33,7 +40,7 @@ export function registerGetCompanyRiskHistory(server: McpServer): void {
       let data = await read(ticker);
       if (!data) {
         // The endpoint matches stored tickers exactly. Only a miss pays for resolving a bare
-        // code (6324 -> 6324.T), a Yahoo suffix or a retired ticker.
+        // code (6324 -> 6324.T), a market suffix or a retired ticker.
         const resolution = await resolveStockTicker(ticker);
         const resolved = resolution.ticker?.toUpperCase();
         if (!resolved) return { isError: true, content: [{ type: "text", text: tickerNotFoundText(rawTicker, resolution) }] };
@@ -90,5 +97,4 @@ export function registerGetCompanyRiskHistory(server: McpServer): void {
       return { isError: true, content: [{ type: "text", text: errorText(err, "Company risk history",
         "Company risk history could not be loaded. Check the exact ticker and retry; retained history may be unavailable.") }] };
     }
-  });
 }

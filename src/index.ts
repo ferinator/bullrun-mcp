@@ -16,12 +16,17 @@ import { protectedResourceMetadata, wwwAuthenticate, PRM_PATH } from "./auth/pro
 import { MCPRUSH_PATH, gatewaySessionOwner, mcprushEnabled, mcprushGate } from "./gateway/mcprush.js";
 
 const app = express();
+// No "X-Powered-By: Express" header: it tells a scanner which framework to probe.
+app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
 app.use(
   cors({
     // Read-only market data plus per-user portfolio tools. Permissive CORS lets
     // browser-based clients (e.g. the MCP Inspector) connect directly; WWW-Authenticate
-    // is exposed so they can read the OAuth challenge.
+    // is exposed so they can read the OAuth challenge. Safe with "*" because this server
+    // sets and reads no cookies: a caller is only ever identified by the Authorization
+    // header it sends itself, and `credentials` stays off, so a page on another origin
+    // cannot borrow a visitor's sign-in. Keep it that way: cookie auth needs an origin list.
     origin: "*",
     exposedHeaders: ["Mcp-Session-Id", "Mcp-Protocol-Version", "WWW-Authenticate"],
     allowedHeaders: ["Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Param-Name", "Accept", "Authorization"],
@@ -118,6 +123,37 @@ app.get("/.well-known/mcprush.com-claim.txt", (_req: Request, res: Response) => 
     return;
   }
   res.type("text/plain").send(MCPRUSH_DOMAIN_CLAIM);
+});
+
+/**
+ * Public, optional Google Connected Apps domain-ownership proof (Google Connected Console).
+ * Served directly at `/.well-known/google-connected-apps` (no `.json` suffix) with HTTP 200
+ * JSON and no redirects when configured. Accepts one or more comma- or whitespace-separated
+ * tokens in GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS and fails closed to 404 if unset or
+ * malformed.
+ */
+function parseGoogleConnectedAppsTokens(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const parts = trimmed.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0 || parts.length > 10) return [];
+  const unique: string[] = [];
+  for (const token of parts) {
+    if (!/^[A-Za-z0-9._:=+\/-]{8,512}$/.test(token)) return [];
+    if (!unique.includes(token)) unique.push(token);
+  }
+  return unique;
+}
+const GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS = parseGoogleConnectedAppsTokens(
+  process.env.GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS ?? "",
+);
+app.get("/.well-known/google-connected-apps", (_req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS.length === 0) {
+    res.status(404).type("text/plain").send("Not found\n");
+    return;
+  }
+  res.json({ verification_tokens: GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS });
 });
 
 /**

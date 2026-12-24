@@ -33,7 +33,7 @@ after(() => new Promise(resolve => api.close(resolve)));
 
 const row = (year, eps, asOfDate = "2026-10-19", sourceCurrency = "USD") => ({
   ticker: "AAPL", fiscalYear: year, fiscalQuarter: 0, periodType: "ANNUAL", asOfDate,
-  source: "yfinance", sourceCurrency, epsAvg: eps, revenueAvg: 1000,
+  source: "SEC EDGAR", sourceCurrency, epsAvg: eps, revenueAvg: 1000,
 });
 
 async function call(name, feeds = undefined) {

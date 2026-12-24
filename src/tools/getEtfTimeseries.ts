@@ -5,6 +5,8 @@ import { requirePublicScope } from "../auth/scopes.js";
 import { failureText, NOT_REQUESTED, safe, settle, storedRead } from "./stockIdentity.js";
 import { pricesAscending } from "./etfAnalytics.js";
 import { toolResult, type EtfPrice, type EtfProfile } from "./etfData.js";
+import { priceAttribution } from "./stockPriceHistoryData.js";
+import { dividendWarning, readPriceDividends } from "./priceDividends.js";
 
 const seriesType = z.enum(["price", "price_return", "nav", "total_return", "benchmark", "premium_discount"]);
 type Interval = "daily" | "weekly" | "monthly";
@@ -72,7 +74,9 @@ function aggregatePrices(rows: EtfPrice[], interval: Interval): Array<Record<str
 
 function priceReturnSeries(rows: EtfPrice[], interval: Interval): Array<Record<string, unknown>> {
   const aggregated = aggregatePrices(rows, interval);
-  const firstClose = aggregated.find((row) => typeof row.close === "number" && row.close > 0)?.close as number | undefined;
+  // The first selected session's close, for every interval: a weekly or monthly bucket closes
+  // on its last session, and starting there dropped the first bucket's move.
+  const firstClose = rows.find((row) => typeof row.closePrice === "number" && row.closePrice > 0)?.closePrice;
   return aggregated.map((row) => ({
     period: row.period,
     date: row.endDate,
@@ -105,11 +109,12 @@ export function registerGetEtfTimeseries(server: McpServer): void {
         const benchmarkTicker = args.benchmarkTicker?.trim().toUpperCase() ?? null;
         // The profile only names the benchmark. A failed price read throws or is named in
         // the warnings: a 429 is not "no price history was found".
-        const [profile, priceRows, benchmarkRead] = await Promise.all([
+        const [profile, priceRows, dividends, benchmarkRead] = await Promise.all([
           safe(bullrunGet<EtfProfile>(`/api/etfs/${encodeURIComponent(ticker)}/profile`)),
           needsFundPrices
             ? storedRead(bullrunGet<EtfPrice[]>(`/api/prices/${encodeURIComponent(ticker)}`, { limit: args.limit }), `Prices for ${ticker}`)
             : Promise.resolve(null),
+          needsFundPrices ? readPriceDividends(ticker) : Promise.resolve(null),
           requestedSeries.includes("benchmark") && benchmarkTicker
             ? settle(bullrunGet<EtfPrice[]>(`/api/prices/${encodeURIComponent(benchmarkTicker)}`, { limit: args.limit }))
             : Promise.resolve(NOT_REQUESTED),
@@ -138,7 +143,13 @@ export function registerGetEtfTimeseries(server: McpServer): void {
           }
         }
 
+        const attribution = priceAttribution([...prices, ...benchmarkPrices]);
         const warnings: string[] = [];
+        if (attribution.priceDelayNotice) warnings.push(attribution.priceDelayNotice);
+        const closes = prices.filter((row) => typeof row.closePrice === "number" && row.closePrice > 0)
+          .map((row) => ({ date: row.tradeDate, close: row.closePrice as number }));
+        const included = dividendWarning(dividends, closes[0] ?? null, closes.at(-1) ?? null, null);
+        if (included) warnings.push(included);
         if (unavailableSeries.includes("nav")) warnings.push("Historical NAV is not stored; current profile NAV is a snapshot only.");
         if (unavailableSeries.includes("total_return")) warnings.push("Distribution-adjusted total-return history is not stored; use price_return only when price performance is acceptable.");
         if (unavailableSeries.includes("premium_discount")) warnings.push("Premium/discount requires aligned market-price and historical NAV series, which are not currently stored.");
@@ -159,6 +170,7 @@ export function registerGetEtfTimeseries(server: McpServer): void {
             sourceDailyBars: prices.length,
             sourceStartDate: prices[0]?.tradeDate ?? null,
             sourceEndDate: prices.at(-1)?.tradeDate ?? null,
+            ...attribution,
             profileBenchmarkName: profile?.benchmark ?? null,
             benchmarkTicker,
             totalReturnIncludesDistributions: false,

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
-import { identityPayload, resolveStockTicker, storedRead, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
+import { identityPayload, resolveStockTicker, storedRead, TICKER_CONVENTION, tickerNotFoundText, settle } from "./stockIdentity.js";
 
 interface RevenueBreakdown {
   ticker: string;
@@ -10,7 +10,7 @@ interface RevenueBreakdown {
   fiscalQuarter: number;
   dimension: "SEGMENT" | "GEOGRAPHY" | "PRODUCT" | "CUSTOMER" | "OTHER";
   segmentName: string;
-  source: string;
+  source: string | null;
   revenue: number | null;
   sourceCurrency: string | null;
   sourceUrl: string | null;
@@ -64,7 +64,7 @@ export function registerGetRevenueBreakdown(server: McpServer): void {
       title: "Get revenue breakdown",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Fetch segment, geography, product, customer, or other revenue breakdown rows for one exact Bullrun ticker. Use this to separate cyclical businesses from recurring segments or inspect geographic exposure instead of relying on blended revenue. Read-only.",
+        "Fetch segment, geography, product, customer, or other revenue breakdown rows for one exact Bullrun ticker. Use this to separate cyclical businesses from recurring segments or inspect geographic exposure instead of relying on blended revenue. Operating metrics (such as recurring revenue or customer counts) are added as operatingKpis for the few companies that have them stored. Read-only.",
       inputSchema,
     },
     async (args) => {
@@ -79,14 +79,17 @@ export function registerGetRevenueBreakdown(server: McpServer): void {
 
         const enc = encodeURIComponent(ticker);
         const dimension = args.dimension === "all" ? undefined : args.dimension.toUpperCase();
-        const [identity, rows] = await Promise.all([
+        const [identity, rows, kpisRead] = await Promise.all([
           Promise.resolve(resolution.stock),
           // A failed read throws: a 429 is not "no revenue breakdown rows found".
           storedRead(bullrunGet<RevenueBreakdown[]>(`/api/company-intelligence/${enc}/revenue-breakdown`, {
             dimension,
             limit: args.limit,
           }), "The revenue breakdown"),
+          settle(bullrunGet<Array<Record<string, unknown>>>(`/api/company-intelligence/${enc}/operating-kpis`, { limit: 60 })),
         ]);
+        // Almost no company has any, so they are only mentioned where there are some.
+        const kpis = Array.isArray(kpisRead.data) ? kpisRead.data : [];
 
         const breakdown = rows ?? [];
         const payload = {
@@ -99,6 +102,7 @@ export function registerGetRevenueBreakdown(server: McpServer): void {
             sourceCurrencies: [...new Set(breakdown.map((row) => row.sourceCurrency).filter(Boolean))].sort(),
           },
           breakdown: addPercentages(breakdown),
+          ...(kpis.length ? { operatingKpis: kpis } : {}),
           warnings: breakdown.length === 0
             ? ["No revenue breakdown rows found for this ticker. Populate revenue_breakdown from segment/geography filings to answer this class of question."]
             : [],

@@ -102,6 +102,21 @@ interface Report {
 }
 
 /**
+ * The first `limit` stories, with routine filings kept to a third of them unless nothing else
+ * wants the room. A filing's headline names its form and items, not what happened, and at
+ * confidence 1 a company's filings would sort ahead of everything else written about it.
+ */
+export function leaveRoomForStories<T extends { event: { severity: string | null; sourceType: string | null } }>(
+  stories: T[],
+  limit: number,
+): T[] {
+  const routine = stories.filter(({ event }) => event.sourceType === "SEC_FILING" && event.severity === "INFO");
+  const others = stories.length - routine.length;
+  const kept = new Set(routine.slice(0, Math.max(Math.ceil(limit / 3), limit - others)));
+  return stories.filter((story) => !routine.includes(story) || kept.has(story)).slice(0, limit);
+}
+
+/**
  * Fold `rows` (already in display order: the first report of a story represents
  * it). `companyName` keeps the company's own name from counting as a shared detail.
  */
@@ -131,7 +146,7 @@ export function foldDuplicateEvents<T extends FoldableEvent>(rows: T[], companyN
     const headlineAnchors = [...a.anchors].filter((word) => b.anchors.has(word));
     if (headlineAnchors.length >= 2) return true;
     if (bothInvestigations && headlineAnchors.some(isRare)) return true;
-    // Yahoo's headline says "no steering wheel", but its summary names Cybercab.
+    // One outlet's headline says "no steering wheel", but its summary names Cybercab.
     // Require rare topical evidence from at least one headline, in either direction,
     // and only from a headline the other report mostly covers: a law firm's notice
     // ("... Encourages Investors to Inquire About Securities Class Action Investigation")

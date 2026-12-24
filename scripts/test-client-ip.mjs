@@ -224,11 +224,11 @@ test('free read allowances name the limit and the account handoff, and sell noth
   assert.match(anonDay, /This connection.*500 data reads per rolling 24 hours/)
   assert.match(anonDay, /starts refilling at/)
   assert.ok(anonDay.includes(`[Connect a free account](${ACCOUNT_SETUP_URL})`))
-  // A connected account has nothing to upgrade: every account has the same limit.
+  // A connected account has nothing to upgrade: Bullrun is free for everyone.
   const account = allowanceMessage({ pool: 'account', window: '30d', limit: 10500, resetAt: at }, { signedIn: true, marketplace: false })
   assert.match(account, /Your Bullrun account.*10,500 data reads per rolling 30 days/)
   assert.ok(!account.includes(ACCOUNT_SETUP_URL))
-  assert.match(account, /The limit is the same for every account/)
+  assert.match(account, /Bullrun is free for everyone/)
   assert.doesNotMatch(account, /Connect a free account|reconnect/)
   for (const text of [anonMonth, anonDay, account]) {
     assert.ok(!text.includes(PRICING_URL))
@@ -305,7 +305,7 @@ test('a run-out mid-call answers with the allowance message, however the tool ha
     assert.ok(!text.includes(PRICING_URL))
     assert.doesNotMatch(text, /account\/mcp/)
     if (signedIn) {
-      assert.match(text, /The limit is the same for every account/)
+      assert.match(text, /Bullrun is free for everyone/)
       assert.ok(!text.includes(ACCOUNT_SETUP_URL))
       assert.doesNotMatch(text, /reconnect|trial/)
     } else {
