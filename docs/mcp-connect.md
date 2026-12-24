@@ -60,7 +60,7 @@ credit above.
 
 ## Protocol compatibility and response size
 
-Bullrun 0.10.0 supports the current MCP 2026-07-28 protocol and older clients that use
+Bullrun 0.10.1 supports the current MCP 2026-07-28 protocol and older clients that use
 an `initialize` handshake, over the same server URLs. Existing authentication and
 tool access do not change. Reconnect if your assistant keeps an older cached catalog.
 
@@ -76,6 +76,8 @@ when needed; pass `periodType` and `years` explicitly in a tool call.
 - **Inspect price history and technicals** (`get_stock_price_history`) using stored daily
   bars, optionally aggregated weekly/monthly. **Read company news** (`get_company_news`)
   with publication dates and freshness. The research endpoint reads stored data only.
+  A daily bar is its date, prices and volume; `includeReturns: true` adds each day's change
+  and drawdown. Forward estimates come from the newest snapshot; `history: true` adds the older ones.
 
 - **Screen the global universe** — filter by sector / industry / country / market cap, sort by
   P/E, dividend yield, revenue or revenue growth (`screen_stocks`).

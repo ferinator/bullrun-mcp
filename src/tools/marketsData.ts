@@ -5,6 +5,7 @@
  * quota-free in bullrun-api, so these tools cost the caller nothing.
  */
 import { bullrunGet } from "../bullrun.js";
+import { compareText } from "../compareText.js";
 
 export interface CountryValue { country: string; growthPct: number | null; period: string | null; source: string | null }
 
@@ -295,7 +296,7 @@ export function overviewCountries(overview: MarketsOverview): string[] {
       if (row?.country) names.add(row.country);
     }
   }
-  return [...names].sort();
+  return [...names].sort(compareText);
 }
 
 /**

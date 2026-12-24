@@ -36,7 +36,7 @@ const row = (year, eps, asOfDate = "2026-10-19", sourceCurrency = "USD") => ({
   source: "SEC EDGAR", sourceCurrency, epsAvg: eps, revenueAvg: 1000,
 });
 
-async function call(name, feeds = undefined) {
+async function call(name, feeds = undefined, args = {}) {
   const server = new McpServer({ name: "research-feed-test", version: "1" });
   registerGetForwardEstimates(server, feeds);
   registerGetOperatingKpis(server);
@@ -46,7 +46,7 @@ async function call(name, feeds = undefined) {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    const result = await client.callTool({ name, arguments: { ticker: "AAPL" } });
+    const result = await client.callTool({ name, arguments: { ticker: "AAPL", ...args } });
     return result.isError ? result : JSON.parse(result.content.find(item => item.type === "text").text);
   } finally { await Promise.allSettled([client.close(), server.close()]); }
 }
@@ -66,6 +66,16 @@ test("a latest loss estimate never falls back to an older positive snapshot", as
   assert.equal(data.derived.forwardPe, null);
   assert.equal(data.derived.forwardPeBasis.epsAvg, -1);
   assert.equal(data.derived.forwardPeg, null);
+});
+
+test("only the newest snapshot is returned unless the older ones are asked for", async () => {
+  const quarter = { fiscalQuarter: 1, periodType: "QUARTERLY" };
+  estimates = [row(2027, 10), row(2028, 12), { ...row(2027, 3, "2026-10-18"), ...quarter }, row(2027, 9, "2026-10-18"), row(2028, 11, "2026-10-18"),
+    { ...row(2027, 2, "2026-10-17"), ...quarter }];
+  const data = await call("get_forward_estimates");
+  assert.deepEqual(data.estimates.map(e => [e.period, e.epsAvg]), [["FY2027", 10], ["FY2028", 12], ["FY2027 Q1", 3]]);
+  assert.deepEqual([data.coverage.rows, data.coverage.snapshotDate, data.coverage.olderSnapshotsLeftOut], [3, "2026-10-19", true]);
+  assert.equal((await call("get_forward_estimates", undefined, { history: true })).estimates.length, 6);
 });
 
 test("unmatched currency units and nonconsecutive periods suppress invalid ratios", async () => {

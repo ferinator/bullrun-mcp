@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
+import { unknownEtfWarning } from "./getEtfFund.js";
 import { safe } from "./stockIdentity.js";
 import { toolResult, type EtfHolding, type EtfProfile } from "./etfData.js";
 
@@ -105,7 +106,9 @@ export function registerGetEtfHoldings(server: McpServer): void {
             storedRows: rows.length,
             coveredWeightPct,
             isComplete,
-            note: isComplete === true
+            note: !rows.length && !profile
+              ? await unknownEtfWarning(ticker)
+              : isComplete === true
               ? "Stored rows meet or exceed the provider-reported holdings count."
               : "Stored rows may be a top-holdings subset; do not treat them as complete fund look-through.",
             source: profile?.source ?? page[0]?.source ?? null,

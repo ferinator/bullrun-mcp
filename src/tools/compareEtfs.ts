@@ -4,6 +4,7 @@ import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { failureText, NOT_REQUESTED, safe, settle } from "./stockIdentity.js";
 import { anchoredWindow, calculatePriceRisk, pricesAscending, roundMetric } from "./etfAnalytics.js";
+import { quotedBars, readPriceDividends } from "./priceDividends.js";
 import { calculateEtfOverlap } from "./etfOverlap.js";
 import { priceAttribution } from "./stockPriceHistoryData.js";
 import {
@@ -78,6 +79,7 @@ export function registerCompareEtfs(server: McpServer): void {
         if (tickers.length < 2) throw new Error("At least two distinct ETF tickers are required.");
         const include = [...new Set(args.include)];
         const needsPrices = include.some((module) => ["market", "performance", "risk"].includes(module));
+        const needsReturns = include.includes("performance") || include.includes("risk");
         const needsOverlap = include.includes("overlap");
         const needsHoldings = include.includes("holdings") || needsOverlap;
         // Enough bars to reach the window's anchor even across holidays (weekday bars ~0.71/day).
@@ -85,13 +87,14 @@ export function registerCompareEtfs(server: McpServer): void {
 
         const bundles = await Promise.all(tickers.map(async (ticker) => {
           const enc = encodeURIComponent(ticker);
-          const [identity, profile, priceResult, holdingResult] = await Promise.all([
+          const [identity, profile, priceResult, dividends, holdingResult] = await Promise.all([
             findExactEtf(ticker),
             safe(bullrunGet<EtfProfile>(`/api/etfs/${enc}/profile`)),
             needsPrices ? safe(bullrunGet<EtfPrice[]>(`/api/prices/${enc}`, { limit })) : Promise.resolve(null),
+            needsReturns ? readPriceDividends(ticker) : Promise.resolve(null),
             needsHoldings ? settle(bullrunGet<EtfHolding[]>(`/api/etfs/${enc}/holdings`, { limit: 25000 })) : Promise.resolve(NOT_REQUESTED),
           ]);
-          const window = anchoredWindow(pricesAscending(priceResult), args.performanceDays);
+          const window = anchoredWindow(quotedBars(dividends, pricesAscending(priceResult)), args.performanceDays);
           return { ticker, identity, profile, prices: window.rows, windowComplete: window.complete,
             holdings: holdingResult.data ?? [], holdingsFailure: holdingResult.failure };
         }));

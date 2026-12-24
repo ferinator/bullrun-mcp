@@ -48,7 +48,9 @@ On the full catalog or account connection, use the prompt menu for `find_ml_cand
 
 ## Tools
 
-Version 0.10.0 exposes 49 focused tools in both hosted and local builds (40 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
+Version 0.10.1 exposes 49 focused tools in both hosted and local builds (40 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
+
+Version 0.10.1 corrects answers and shortens two of them. A year whose dividend payments are partly missing is marked instead of read as a cut, and payout ratios of London shares no longer divide pence by pounds. `search_etfs` lists the funds that track the named index first, largest first. A daily bar of `get_stock_price_history` is its date, prices and volume; pass `includeReturns: true` for each day's change and drawdown. `get_forward_estimates` returns the newest snapshot; pass `history: true` for the older ones.
 
 The hosted server and local stdio build support MCP 2026-07-28 and older initialization-based clients. Existing server URLs and OAuth requirements stay the same; reconnect if your client caches the catalog. Server guidance is shorter, and `get_financial_history` defaults to five fiscal years of annual statements. Request `years` (1-15) and `periodType: "quarterly"` or `"both"` explicitly when you need more detail. Responses retain dates, currencies, coverage and growth summaries.
 

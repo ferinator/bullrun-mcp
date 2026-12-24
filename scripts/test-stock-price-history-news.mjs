@@ -238,11 +238,16 @@ test("NVO weekly and monthly reads from 2025-11-22 report the daily read's start
   reset();
   await withClient(async client => {
     const read = async interval => (await client.callTool({ name: "get_stock_price_history",
-      arguments: { ticker: "NVO", interval, startDate: "2025-11-22" } })).structuredContent;
+      arguments: { ticker: "NVO", interval, startDate: "2025-11-22", includeReturns: true } })).structuredContent;
     const daily = await read("daily");
-    const dailyOn = new Map(daily.bars.map(bar => [bar.endDate, bar]));
+    const dailyOn = new Map(daily.bars.map(bar => [bar.period, bar]));
     near(daily.summary.priceReturnPct, -15.89948855, 1e-6);
     near(daily.summary.maximumDrawdownPct, -44.84213817, 1e-6);
+    // Without includeReturns a day is its date, prices and volume, and the summary is the same.
+    const plain = (await client.callTool({ name: "get_stock_price_history", arguments: { ticker: "NVO", startDate: "2025-11-22" } })).structuredContent;
+    assert.deepEqual(plain.summary, daily.summary);
+    assert.deepEqual(Object.keys(plain.bars[0]), ["period", "open", "high", "low", "close", "volume"]);
+    assert.deepEqual(plain.bars.map(bar => bar.close), daily.bars.map(bar => bar.close));
     for (const interval of ["weekly", "monthly"]) {
       const data = await read(interval);
       assert.equal(data.coverage.selectedStartDate, "2025-11-24");

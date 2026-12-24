@@ -9,6 +9,7 @@ import {
   priceLimitForDays,
   pricesAscending,
 } from "./etfAnalytics.js";
+import { quotedBars, readPriceDividends } from "./priceDividends.js";
 import { toolResult, type EtfPrice } from "./etfData.js";
 import { priceAttribution } from "./stockPriceHistoryData.js";
 
@@ -51,14 +52,16 @@ export function registerGetEtfRisk(server: McpServer): void {
         const startDate = new Date(Date.now() - args.days * 86_400_000).toISOString().slice(0, 10);
         const limit = priceLimitForDays(args.days);
         // A failed price read throws: a 429 is not "fewer than 20 observations".
-        const [fundResult, benchmarkRead] = await Promise.all([
+        const [fundResult, benchmarkRead, fundDividends, benchmarkDividends] = await Promise.all([
           storedRead(bullrunGet<EtfPrice[]>(`/api/prices/${encodeURIComponent(ticker)}`, { limit }), `Prices for ${ticker}`),
           benchmarkTicker
             ? settle(bullrunGet<EtfPrice[]>(`/api/prices/${encodeURIComponent(benchmarkTicker)}`, { limit }))
             : Promise.resolve(NOT_REQUESTED),
+          readPriceDividends(ticker),
+          benchmarkTicker ? readPriceDividends(benchmarkTicker) : Promise.resolve(null),
         ]);
-        const fundPrices = pricesAscending(fundResult, startDate);
-        const benchmarkPrices = pricesAscending(benchmarkRead.data, startDate);
+        const fundPrices = quotedBars(fundDividends, pricesAscending(fundResult, startDate));
+        const benchmarkPrices = quotedBars(benchmarkDividends, pricesAscending(benchmarkRead.data, startDate));
         const risk = calculatePriceRisk(fundPrices, args.riskFreeRatePct);
         const relative = benchmarkTicker ? benchmarkRisk(fundPrices, benchmarkPrices) : null;
         const attribution = priceAttribution([...fundPrices, ...benchmarkPrices]);

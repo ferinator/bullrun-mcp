@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { errorText, failureText, identityPayload, resolveStockTicker, settle, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
+import { compareText } from "../compareText.js";
 
 interface ForwardEstimate {
   ticker: string;
@@ -65,10 +66,23 @@ function latestPerPeriod(rows: ForwardEstimate[]): ForwardEstimate[] {
   return out;
 }
 
+/**
+ * The rows of the newest snapshot, annual and quarterly each by its own newest date. A snapshot is
+ * stored on most days, and for Apple twenty of them differed in the fourth digit (#73).
+ */
+function newestSnapshot(rows: ForwardEstimate[]): ForwardEstimate[] {
+  const newest = new Map<string, string>();
+  for (const row of rows) {
+    const date = newest.get(row.periodType);
+    if (date == null || row.asOfDate > date) newest.set(row.periodType, row.asOfDate);
+  }
+  return rows.filter((row) => row.asOfDate === newest.get(row.periodType));
+}
+
 function derivedValuation(rows: ForwardEstimate[], latestClose: number | null, quoteCurrency: string | null): Record<string, unknown> {
   const candidates = latestPerPeriod(rows)
     .filter((row) => row.periodType === "ANNUAL");
-  const latestSnapshot = candidates.map((row) => row.asOfDate).sort().at(-1);
+  const latestSnapshot = candidates.map((row) => row.asOfDate).sort(compareText).at(-1);
   const annual = candidates.filter((row) => row.asOfDate === latestSnapshot)
     .sort((a, b) => a.fiscalYear - b.fiscalYear);
 
@@ -103,8 +117,10 @@ const inputSchema = {
     .describe("Bullrun ticker, e.g. \"AAPL\", \"CRWD\", \"SPGI\". " + TICKER_CONVENTION),
   periodType: z.enum(["annual", "quarterly", "both"]).default("both")
     .describe("Return annual estimates, quarterly estimates, or both."),
+  history: z.boolean().default(false)
+    .describe("Also return the older daily snapshots, which mostly repeat the newest one. Only useful to follow how a forecast moved day by day; the 7, 30 and 90-day revisions are on every row."),
   limit: z.number().int().min(1).max(200).default(80)
-    .describe("Maximum estimate rows to return."),
+    .describe("Maximum estimate rows to return, newest snapshot first."),
 };
 
 /**
@@ -122,7 +138,7 @@ export function registerGetForwardEstimates(server: McpServer, { refresh = true 
         + (refresh
           ? "A free background refresh checks supported symbols on demand, storing at most one snapshot per day; the first read may be empty. "
           : "This connection reads stored snapshots only and does not request a refresh; a ticker without a stored snapshot returns no rows. ")
-        + "Fiscal periods and source currency are preserved. The configured feed does not provide EBITDA estimates, management guidance or revenue revisions. Forward P/E/PEG context uses the latest annual consensus snapshot only when quote and EPS currency units match. "
+        + "Returns the newest snapshot; history=true adds the older ones. Fiscal periods and source currency are preserved. The configured feed does not provide EBITDA estimates, management guidance or revenue revisions. Forward P/E/PEG context uses the latest annual consensus snapshot only when quote and EPS currency units match. "
         + (refresh ? "Does not change portfolios or user data." : "Read-only research operation."),
       inputSchema,
     },
@@ -137,7 +153,7 @@ export function registerGetForwardEstimates(server: McpServer, { refresh = true 
 
         const enc = encodeURIComponent(ticker);
         const periodType = args.periodType === "both" ? undefined : args.periodType.toUpperCase();
-        const [rows, prices] = await Promise.all([
+        const [stored, prices] = await Promise.all([
           bullrunGet<ForwardEstimate[]>(`/api/company-intelligence/${enc}/forward-estimates`, {
             periodType,
             limit: args.limit,
@@ -146,7 +162,7 @@ export function registerGetForwardEstimates(server: McpServer, { refresh = true 
           settle(bullrunGet<Price[]>(`/api/prices/${enc}`, { limit: 1 })),
         ]);
 
-        const estimates = rows ?? [];
+        const estimates = args.history ? stored ?? [] : newestSnapshot(stored ?? []);
         const latestClose = prices.data?.[0]?.closePrice ?? null;
         const payload = {
           ticker,
@@ -154,6 +170,8 @@ export function registerGetForwardEstimates(server: McpServer, { refresh = true 
           identity: identityPayload(identity),
           coverage: {
             rows: estimates.length,
+            snapshotDate: stored?.[0]?.asOfDate ?? null,
+            ...(args.history ? {} : { olderSnapshotsLeftOut: new Set((stored ?? []).map((row) => row.asOfDate)).size > 1 }),
             refreshPolicy: refresh
               ? "cached read; best-effort free background refresh, with daily stored snapshot cooldown; completion is not awaited"
               : "stored read only; this connection does not request a refresh",

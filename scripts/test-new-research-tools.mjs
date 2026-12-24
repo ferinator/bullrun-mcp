@@ -74,6 +74,83 @@ test("a trailing dividend from the company's reports is told apart from the paym
   assert.doesNotMatch((await call("get_dividend_history", { ticker: "KO" })).data.warnings.join(" "), /latest reports/);
 });
 
+const quarterly = (year, amount, months = ["01", "04", "07", "10"]) => months.map(month => ({ exDate: `${year}-${month}-24`, amount }));
+
+test("a year whose payments are missing is marked and never read as a cut", async () => {
+  // Royal Bank of Canada on 2026-12-24: one of four payments of the year stored, read as -63%.
+  const dividends = [...quarterly(YEAR, 1.25, ["01", "04", "07", "10"]), ...quarterly(YEAR - 1, 1.13, ["07"]), ...quarterly(YEAR - 2, 1.03),
+    ...quarterly(YEAR - 3, 0.99), ...quarterly(YEAR - 4, 0.95)];
+  answers["/api/stocks/RY"] = stock("RY", "Royal Bank Of Canada", { exchange: "NYSE", country: "Canada" });
+  answers["/api/stocks/RY/dividends"] = { currency: "USD", from: `${YEAR - 5}-01-01`, trailingPaid: 5, trailingYieldPct: 2.7, dividends };
+  const { data } = await call("get_dividend_history", { ticker: "RY", years: 5 });
+  assert.deepEqual(data.years.map(y => [y.year, y.payments, y.changePct, y.mayBeIncomplete ?? false]),
+    [[YEAR - 1, 1, null, true], [YEAR - 2, 4, 4.04, false], [YEAR - 3, 4, 4.21, false], [YEAR - 4, 4, null, false]]);
+  assert.equal(data.summary.yearsInARowWithoutACut, null);
+  assert.equal(data.summary.growthPerYearPct, 4.13);
+  assert.equal(data.summary.growthYears, `${YEAR - 4}-${YEAR - 2}`);
+  assert.match(data.warnings.join(" "), /fewer payments are stored than RY usually makes.*Do not report a cut/);
+});
+
+test("a real cut and a move to fewer, larger payments are still told", async () => {
+  answers["/api/stocks/CUT"] = stock("CUT", "Cut Inc");
+  answers["/api/stocks/CUT/dividends"] = { currency: "USD", from: `${YEAR - 4}-01-01`, trailingPaid: 1, trailingYieldPct: 2,
+    dividends: [...quarterly(YEAR, 0.25), ...quarterly(YEAR - 1, 0.25), ...quarterly(YEAR - 2, 0.5), ...quarterly(YEAR - 3, 0.5)] };
+  let { data } = await call("get_dividend_history", { ticker: "CUT", years: 4 });
+  assert.deepEqual(data.years.map(y => y.changePct), [-50, 0, null]);
+  assert.equal(data.summary.yearsInARowWithoutACut, 0);
+  answers["/api/stocks/HALF"] = stock("HALF", "Half-yearly Inc");
+  answers["/api/stocks/HALF/dividends"] = { currency: "USD", from: `${YEAR - 5}-01-01`, trailingPaid: 2, trailingYieldPct: 2,
+    dividends: [...quarterly(YEAR, 1, ["04", "10"]), ...quarterly(YEAR - 1, 1, ["04", "10"]), ...quarterly(YEAR - 2, 0.5), ...quarterly(YEAR - 3, 0.5), ...quarterly(YEAR - 4, 0.5)] };
+  ({ data } = await call("get_dividend_history", { ticker: "HALF", years: 5 }));
+  assert.equal(data.years[0].mayBeIncomplete, undefined);
+  assert.equal(data.years[0].changePct, 0);
+});
+
+test("pence are set against pounds in the payout ratio, and against dollars not at all", async () => {
+  const statement = (ticker, fiscalYear, sourceCurrency, dividendsPerShare, dilutedEps) =>
+    ({ ticker, fiscalYear, fiscalQuarter: 0, sourceCurrency, dividendsPerShare, dilutedEps, revenue: 100, netIncome: 10 });
+  answers["/api/stocks/RKT"] = stock("RKT", "Reckitt Benckiser", { currency: "GBX", exchange: "LSE" });
+  answers["/api/financials/RKT"] = [statement("RKT", 2025, "GBP", 202, 4.58), statement("RKT", 2024, "GBP", 192, 2)];
+  let data = JSON.parse((await call("get_quality_moat_metrics", { ticker: "RKT" })).text);
+  assert.equal(data.history[0].capitalAllocation.dividendPayoutRatioPct, 44.1);
+  assert.equal(data.history[0].capitalAllocation.dividendPerShareGrowthPct, 5.21);
+  assert.match(data.warnings.join(" "), /Dividends per share are in GBX \(pence\).*statements are in GBP/);
+  answers["/api/stocks/SHEL"] = stock("SHEL", "Shell plc", { currency: "GBX", exchange: "LSE" });
+  answers["/api/financials/SHEL"] = [statement("SHEL", 2025, "USD", 107.67, 3)];
+  data = JSON.parse((await call("get_quality_moat_metrics", { ticker: "SHEL" })).text);
+  assert.equal(data.history[0].capitalAllocation.dividendPayoutRatioPct, null);
+  assert.match(data.warnings.join(" "), /payout ratio is left out/);
+  answers["/api/stocks/AAPL"] = stock("AAPL", "Apple Inc");
+  answers["/api/financials/AAPL"] = [statement("AAPL", 2025, "USD", 1.03, 7.46)];
+  data = JSON.parse((await call("get_quality_moat_metrics", { ticker: "AAPL" })).text);
+  assert.equal(data.history[0].capitalAllocation.dividendPayoutRatioPct, 13.81);
+  assert.doesNotMatch(data.warnings.join(" "), /Dividends per share are in/);
+});
+
+test("the first year of a dividend and an ex-date that slips across New Year raise no alarm", async () => {
+  answers["/api/stocks/NEW"] = stock("NEW", "New Payer Inc");
+  answers["/api/stocks/NEW/dividends"] = { currency: "USD", from: `${YEAR - 5}-01-01`, trailingPaid: 1, trailingYieldPct: 2,
+    dividends: [...quarterly(YEAR, 0.25), ...quarterly(YEAR - 1, 0.25), ...quarterly(YEAR - 2, 0.25), ...quarterly(YEAR - 3, 0.25, ["07", "10"])] };
+  let { data } = await call("get_dividend_history", { ticker: "NEW", years: 5 });
+  assert.deepEqual(data.years.map(y => [y.payments, y.changePct]), [[4, 0], [4, null], [2, null]]);
+  assert.equal(data.summary.growthPerYearPct, 0);
+  assert.doesNotMatch(data.warnings.join(" "), /fewer payments are stored/);
+  answers["/api/stocks/SLIP"] = stock("SLIP", "Slip Inc");
+  answers["/api/stocks/SLIP/dividends"] = { currency: "USD", from: `${YEAR - 4}-01-01`, trailingPaid: 1, trailingYieldPct: 2,
+    dividends: [...quarterly(YEAR, 0.25), ...quarterly(YEAR - 1, 0.25, ["01", "02", "04", "07", "10"]), ...quarterly(YEAR - 2, 0.25, ["04", "07", "10"]), ...quarterly(YEAR - 3, 0.25), ...quarterly(YEAR - 4, 0.25)] };
+  ({ data } = await call("get_dividend_history", { ticker: "SLIP", years: 4 }));
+  assert.ok(data.years.every(y => !y.mayBeIncomplete));
+});
+
+test("a payment that should be stored by now is named, as the yield can be too low", async () => {
+  const day = ago => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+  answers["/api/stocks/SHEL"] = stock("SHEL", "Shell plc", { currency: "GBX", exchange: "LSE" });
+  answers["/api/stocks/SHEL/dividends"] = { currency: "GBX", from: `${YEAR - 10}-01-01`, trailingPaid: 84, trailingYieldPct: 2.25,
+    dividends: [133, 217, 308, 406, 497, 588, 679].map(ago => ({ exDate: day(ago), amount: 28 })) };
+  const { data } = await call("get_dividend_history", { ticker: "SHEL" });
+  assert.match(data.warnings.join(" "), /3 payments are stored for the last 12 months, 4 for the 12 before.*yield can be too low/);
+});
+
 test("no stored dividend is not reported as a company that never paid, and an outage is an error", async () => {
   answers["/api/stocks/AMZN"] = stock("AMZN", "Amazon.com Inc");
   answers["/api/stocks/AMZN/dividends"] = { currency: "USD", from: `${YEAR - 10}-01-01`, dividends: [], trailingPaid: null, trailingYieldPct: null };

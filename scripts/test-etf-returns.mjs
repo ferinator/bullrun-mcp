@@ -19,6 +19,7 @@ let upstream;
 let registerCompareEtfs;
 let registerGetEtfFund;
 let registerGetEtfTimeseries;
+let registerGetEtfHoldings;
 
 before(async () => {
   upstream = http.createServer((req, res) => {
@@ -26,6 +27,7 @@ before(async () => {
     const parts = url.pathname.split("/");
     const ticker = decodeURIComponent(parts[3] ?? "");
     let body;
+    if (["GOLD", "NIX"].includes(ticker) && parts[2] !== "prices" && parts[4] !== "holdings") { res.writeHead(404); res.end(); return; }
     if (url.pathname === "/api/etfs") {
       body = listings.filter(row => row.ticker.includes(url.searchParams.get("search") ?? ""))
         .map(row => ({ ...row, company: "Gold Fund", isin, fundIsin: isin }));
@@ -37,8 +39,13 @@ before(async () => {
       };
     } else if (parts[4] === "profile") {
       body = { ticker, fundIsin: isin, fundName: "Gold Fund", assetClass: "Commodity" };
+    } else if (parts[4] === "holdings") {
+      body = [];
+    } else if (parts[2] === "prices" && parts[4] === "dividends") {
+      // 2 came off every close of PAYS before 16 October 2026.
+      body = ticker === "PAYS" ? { dividends: [{ exDate: "2026-10-16", amount: null, factor: 0.98 }], completeFrom: "2025-10-01" } : { dividends: [], completeFrom: "2025-10-01" };
     } else if (parts[2] === "prices") {
-      body = ticker === "YOUNG" ? prices.slice(-1) : [...prices].reverse();
+      body = ["GOLD", "NIX"].includes(ticker) ? [] : ticker === "YOUNG" ? prices.slice(-1) : [...prices].reverse();
     } else {
       res.writeHead(404); res.end(); return;
     }
@@ -50,6 +57,7 @@ before(async () => {
   ({ registerCompareEtfs } = await import("../dist/tools/compareEtfs.js"));
   ({ registerGetEtfFund } = await import("../dist/tools/getEtfFund.js"));
   ({ registerGetEtfTimeseries } = await import("../dist/tools/getEtfTimeseries.js"));
+  ({ registerGetEtfHoldings } = await import("../dist/tools/getEtfHoldings.js"));
 });
 
 after(async () => {
@@ -62,6 +70,7 @@ async function withClient(run) {
   registerCompareEtfs(server);
   registerGetEtfFund(server);
   registerGetEtfTimeseries(server);
+  registerGetEtfHoldings(server);
   const client = new Client({ name: "etf-returns-client", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -131,5 +140,31 @@ test("ETF weekly and monthly price returns start from the first session's close,
     // October 2025 opened at the 80 close. From its last close, 100, the series read 0% and 10%.
     assert.deepEqual(await series("monthly"), [["2025-10-16", 25], ["2026-10-16", 37.5]]);
     for (const [date, pct] of await series("weekly")) assert.equal(pct, daily.get(date), date);
+  });
+});
+
+test("a symbol without its exchange names the listings instead of looking like a fund without data", async () => {
+  await withClient(async client => {
+    const read = async (name, ticker) => {
+      const result = await client.callTool({ name, arguments: { ticker } });
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+      return result.structuredContent;
+    };
+    const listings = /No ETF listing is called exactly GOLD\..*GOLD\.SW, GOLD\.DE \(Gold Fund, CH0139101593\)/;
+    assert.match((await read("get_etf_timeseries", "GOLD")).warnings.join("\n"), listings);
+    assert.match((await read("get_etf_holdings", "GOLD")).coverage.note, listings);
+    assert.match((await read("get_etf_timeseries", "NIX")).warnings.join("\n"), /No ETF listing matches NIX\. Use search_etfs/);
+    assert.deepEqual((await read("get_etf_timeseries", "GOLD.SW")).warnings, []);
+    assert.match((await read("get_etf_holdings", "GOLD.SW")).coverage.note, /top-holdings subset/);
+  });
+});
+
+test("a comparison measures a paying fund by the price alone", async () => {
+  await withClient(async client => {
+    const result = await client.callTool({ name: "compare_etfs", arguments: { tickers: ["GOLD.SW", "PAYS"], include: ["performance"] } });
+    assert.equal(result.isError, undefined, JSON.stringify(result));
+    const [plain, pays] = result.structuredContent.rows;
+    assert.equal(plain.priceReturnPct, 10);
+    assert.ok(Math.abs(pays.priceReturnPct - 7.8) < 0.01, String(pays.priceReturnPct));
   });
 });

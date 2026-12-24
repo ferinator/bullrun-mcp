@@ -3,8 +3,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { labelQuarter, quarterLabels, QUARTER_LABEL_NOTE, type QuarterLabels } from "./fiscalPeriods.js";
-import { identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText, tidy } from "./stockIdentity.js";
+import { dividendCurrencyWarnings, identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText, tidy } from "./stockIdentity.js";
 import { reportedEbitdaWarnings } from "./financialQuality.js";
+import { compareText } from "../compareText.js";
 
 interface Financials {
   ticker: string;
@@ -273,7 +274,7 @@ function latestFiscalYear(rows: Financials[]): number | null {
 }
 
 function sourceCurrencies(rows: HistoryRow[]): string[] {
-  return [...new Set(rows.map((row) => row.sourceCurrency).filter((currency): currency is string => !!currency))].sort();
+  return [...new Set(rows.map((row) => row.sourceCurrency).filter((currency): currency is string => !!currency))].sort(compareText);
 }
 
 const inputSchema = {
@@ -335,6 +336,9 @@ export function registerGetFinancialHistory(server: McpServer): void {
         if (!stock) warnings.push("No exact stock identity row was found; statement rows are still keyed by the requested ticker.");
         if (annual.length === 0 && periodType !== "quarterly") warnings.push("No annual financial rows found in the requested window.");
         if (quarterly.length === 0 && periodType !== "annual") warnings.push("No quarterly financial rows found in the requested window.");
+        if (selectedRows.some((row) => row.perShare.dividendsPerShare != null)) {
+          warnings.push(...dividendCurrencyWarnings(stock?.currency, selectedRows.map((row) => row.sourceCurrency)));
+        }
         if (labels.warning && quarterly.length > 0 && periodType !== "annual") warnings.push(labels.warning);
         warnings.push(...reportedEbitdaWarnings(selectedRows.map(row => ({
           period: row.period,

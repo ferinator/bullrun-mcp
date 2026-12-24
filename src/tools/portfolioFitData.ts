@@ -3,6 +3,7 @@ import { findExactStock, safe } from "./stockIdentity.js";
 import { roundMetric } from "./etfAnalytics.js";
 import { mapWithConcurrency, type EtfHolding, type EtfProfile } from "./etfData.js";
 import { aggregateHoldings, HoldingMatcher, identify, type MatchBasis } from "./holdingIdentity.js";
+import { compareText } from "../compareText.js";
 
 interface PortfolioPosition {
   symbol: string | null;
@@ -120,7 +121,7 @@ export async function calculatePortfolioLookThroughFit(args: {
         const coveredWeightPct = holdings.reduce((sum, row) => sum + (row.weightPct ?? 0), 0);
         portfolioSnapshots.push({ ticker, positionWeightPct: roundMetric(positionWeightPct),
           storedHoldingRows: holdings.length, coveredWeightPct: roundMetric(coveredWeightPct),
-          asOfDates: [...new Set(holdings.map(row => row.asOfDate).filter(Boolean))].sort() });
+          asOfDates: [...new Set(holdings.map(row => row.asOfDate).filter(Boolean))].sort(compareText) });
         for (const entry of aggregated.matcher.entries) {
           const weight = positionWeightPct * entry.payload.weightPct / 100;
           portfolioStoredUnderlyingWeightPct += weight;
@@ -209,7 +210,7 @@ export async function calculatePortfolioLookThroughFit(args: {
       candidateReportedHoldingsCount: reportedCandidateHoldings,
       candidateCoveredWeightPct: roundMetric(candidateCoveredWeightPct),
       candidateHoldingsComplete,
-      candidateAsOfDates: [...new Set(candidateHoldings.map(row => row.asOfDate).filter(Boolean))].sort(),
+      candidateAsOfDates: [...new Set(candidateHoldings.map(row => row.asOfDate).filter(Boolean))].sort(compareText),
     },
     warnings,
   };

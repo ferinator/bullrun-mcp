@@ -7,6 +7,7 @@ import { readPublicEtfHoldings, readPublicEtfProfile } from "./etfPublicReads.js
 import { classifyHoldings, type Classified } from "./getEtfExposures.js";
 import { countryName, HoldingMatcher, identify, majorCurrency, normalizeCountry, normalizeSector } from "./holdingIdentity.js";
 import { errorText, failureText, resolveStockTicker, settle, tickerNotFoundText } from "./stockIdentity.js";
+import { compareText } from "../compareText.js";
 
 /** What a basket line turned out to be; "unopened" is a fund whose holdings are not stored or not loaded. */
 type Kind = "stock" | "fund" | "unopened";
@@ -113,7 +114,7 @@ export function registerAnalyzeBasket(server: McpServer): void {
       const feeOfMix = priced.reduce((sum, line) => sum + line.weightPct * line.expenseRatioPct! / 100, 0);
       const partial = lines.filter(line => line.kind === "fund" && (line.coveredPct ?? 0) < 95);
       const unopened = lines.filter(line => line.kind === "unopened");
-      const dates = lines.flatMap(line => line.holdingsAsOf ? [line.holdingsAsOf] : []).sort();
+      const dates = lines.flatMap(line => line.holdingsAsOf ? [line.holdingsAsOf] : []).sort(compareText);
 
       return toolResult({
         holdings: lines.map(line => ({ ticker: line.ticker, name: line.name, type: line.kind === "stock" ? "stock" : "fund",

@@ -2,6 +2,7 @@ import { bullrunGet, bullrunPost, config, type QueryParams } from "../bullrun.js
 import { getMcpUsage } from "../usage/context.js";
 import type { Stock } from "./stockIdentity.js";
 import type { EtfHolding, EtfProfile } from "./etfData.js";
+import { compareText } from "../compareText.js";
 
 /** A bounded cache for public instrument data only; never use it for account or portfolio reads. */
 export function createPublicReadCache(maxEntries = 128, now: () => number = Date.now) {
@@ -83,7 +84,7 @@ export interface HoldingIdentityBatch {
 }
 
 export function readHoldingIdentityBatch(isins: string[], tickers: string[]): Promise<HoldingIdentityBatch> {
-  const body = { isins: [...new Set(isins)].sort(), tickers: [...new Set(tickers)].sort() };
+  const body = { isins: [...new Set(isins)].sort(compareText), tickers: [...new Set(tickers)].sort(compareText) };
   const key = JSON.stringify([config.apiBase, "/api/stocks/identity-batch", body]);
   return publicReads.read(key, PUBLIC_TTL_MS, async () => {
     const batch = await bullrunPost<HoldingIdentityBatch>("/api/stocks/identity-batch", body);

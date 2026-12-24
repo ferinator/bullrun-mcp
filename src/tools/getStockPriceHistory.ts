@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
-import { errorText, identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
+import { errorText, identityPayload, resolveStockTicker, tidy, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
 import { toolResult } from "./etfData.js";
 import { aggregateDailyPrices, closePerformance, emaSeries, macdSeries, normalizeDailyPrices, priceAttribution, roundPriceMetric, rsiSeries, smaSeries, validCalendarDate } from "./stockPriceHistoryData.js";
 import { dividendWarning, readPriceDividends } from "./priceDividends.js";
@@ -16,6 +16,7 @@ const inputSchema = {
   startDate: calendarDate().optional().describe("Inclusive trade-date cutoff, applied after loading the latest source bars. Cannot page into history older than the source limit."),
   endDate: calendarDate().optional().describe("Inclusive last trade date; the API still loads the most recent source bars before this filter."),
   limit: z.number().int().min(1).max(2600).default(260).describe("Maximum most-recent DAILY source bars to load before date filtering and aggregation (hard cap 2600). Increase for indicator warm-up or longer history."),
+  includeReturns: z.boolean().default(false).describe("Daily bars only: add each bar's change from the day before, change since the start and drawdown. The summary has the totals either way; weekly and monthly bars always carry them."),
   indicators: z.array(z.enum(["sma", "ema", "rsi", "macd"])).max(4).default([]).describe("Optional indicators computed on the selected interval's closes after date filtering. Insufficient warm-up yields null, never a fabricated value."),
   movingAveragePeriod: z.number().int().min(2).max(250).default(20).describe("Observation count for SMA and EMA, in the selected interval."),
   rsiPeriod: z.number().int().min(2).max(100).default(14).describe("Number of close-to-close changes for Wilder RSI. MACD uses fixed EMA periods 12/26 and signal 9."),
@@ -57,6 +58,7 @@ export function registerGetStockPriceHistory(server: McpServer): void {
       const rsi = requestedIndicators.includes("rsi") ? rsiSeries(closes, args.rsiPeriod) : null;
       const macd = requestedIndicators.includes("macd") ? macdSeries(closes) : null;
       const rounded = (value: number | null) => value == null ? null : roundPriceMetric(value);
+      const price = (value: number | null) => tidy(value);
       const attribution = priceAttribution(selected);
       const warnings = ["Stored daily prices have unknown split/dividend adjustment. Price returns and drawdown are not verified total returns; currency is not converted."];
       if (attribution.priceDelayNotice) warnings.unshift(attribution.priceDelayNotice);
@@ -75,7 +77,12 @@ export function registerGetStockPriceHistory(server: McpServer): void {
         ticker, ...(resolution.note ? { tickerResolution: resolution.note } : {}),
         ...attribution,
         identity: identityPayload(identity), interval: args.interval, requestedIndicators,
-        bars: bars.map((bar, index) => ({ ...bar, ...performance.observations[index],
+        // A year of daily bars with every date three times and three changes each took 71,000 characters.
+        bars: bars.map((bar, index) => ({
+          ...(args.interval === "daily"
+            ? { period: bar.period, open: price(bar.open), high: price(bar.high), low: price(bar.low), close: price(bar.close), volume: bar.volume }
+            : bar),
+          ...(args.interval !== "daily" || args.includeReturns ? performance.observations[index] : {}),
           ...(sma ? { sma: rounded(sma[index]) } : {}), ...(ema ? { ema: rounded(ema[index]) } : {}),
           ...(rsi ? { rsi: rounded(rsi[index]) } : {}),
           ...(macd ? { macd: { value: rounded(macd[index].macd), signal: rounded(macd[index].signal), histogram: rounded(macd[index].histogram) } } : {}),

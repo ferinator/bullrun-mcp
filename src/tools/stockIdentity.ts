@@ -261,6 +261,31 @@ export function tickerNotFoundText(input: string, resolution: TickerResolution):
   return `No Bullrun listing for "${typed}". ${TICKER_CONVENTION} A missing listing here is not proof the company does not exist.`;
 }
 
+/** Says so when a dividend per share stands beside statements in another unit, e.g. pence beside dollars. */
+export function dividendCurrencyWarnings(quoteCurrency: string | null | undefined, reportingCurrencies: Array<string | null | undefined>): string[] {
+  const quote = quoteCurrency?.trim().toUpperCase();
+  const others = [...new Set(reportingCurrencies.map(currency => currency?.trim().toUpperCase()).filter(currency => currency && currency !== quote))];
+  return quote && others.length
+    ? [`Dividends per share are in ${quote}${quote === "GBX" ? " (pence)" : ""}, as the shares are quoted; earnings per share and the statements are in ${others.join(", ")}.`] : [];
+}
+
+const MAJOR_CURRENCY: Record<string, string> = { GBX: "GBP", USX: "USD", ZAC: "ZAR", ILA: "ILS" };
+
+/**
+ * A dividend per share in the currency of the statements, to set it against earnings per share.
+ * Dividends are stored as the shares are quoted, so in pence for London. Null when the company
+ * reports in another currency than its shares trade in: no exchange rate is applied here.
+ */
+export function dividendInReportingCurrency(dividend: number | null, quoteCurrency: string | null | undefined,
+  reportingCurrency: string | null | undefined): number | null {
+  if (dividend == null || !quoteCurrency) return null;
+  const quote = quoteCurrency.trim().toUpperCase();
+  const major = MAJOR_CURRENCY[quote] ?? quote;
+  const reporting = reportingCurrency?.trim().toUpperCase() || major;
+  if ((MAJOR_CURRENCY[reporting] ?? reporting) !== major) return null;
+  return major === quote ? dividend : dividend / 100;
+}
+
 /**
  * A price or ratio without storage noise: stored float32 closes come back as
  * 758.5999755859375. Seven significant digits keep every real price intact.

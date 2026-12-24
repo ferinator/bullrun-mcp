@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { identityPayload, resolveStockTicker, storedRead, TICKER_CONVENTION, tickerNotFoundText, settle } from "./stockIdentity.js";
+import { compareText } from "../compareText.js";
 
 interface RevenueBreakdown {
   ticker: string;
@@ -98,8 +99,8 @@ export function registerGetRevenueBreakdown(server: McpServer): void {
           identity: identityPayload(identity),
           coverage: {
             rows: breakdown.length,
-            dimensions: [...new Set(breakdown.map((row) => row.dimension))].sort(),
-            sourceCurrencies: [...new Set(breakdown.map((row) => row.sourceCurrency).filter(Boolean))].sort(),
+            dimensions: [...new Set(breakdown.map((row) => row.dimension))].sort(compareText),
+            sourceCurrencies: [...new Set(breakdown.map((row) => row.sourceCurrency).filter((currency): currency is string => !!currency))].sort(compareText),
           },
           breakdown: addPercentages(breakdown),
           ...(kpis.length ? { operatingKpis: kpis } : {}),

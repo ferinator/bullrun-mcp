@@ -6,6 +6,7 @@ import { failureText, NOT_REQUESTED, safe, settle, storedRead } from "./stockIde
 import { pricesAscending } from "./etfAnalytics.js";
 import { toolResult, type EtfPrice, type EtfProfile } from "./etfData.js";
 import { priceAttribution } from "./stockPriceHistoryData.js";
+import { unknownEtfWarning } from "./getEtfFund.js";
 import { dividendWarning, readPriceDividends } from "./priceDividends.js";
 
 const seriesType = z.enum(["price", "price_return", "nav", "total_return", "benchmark", "premium_discount"]);
@@ -146,6 +147,7 @@ export function registerGetEtfTimeseries(server: McpServer): void {
         const attribution = priceAttribution([...prices, ...benchmarkPrices]);
         const warnings: string[] = [];
         if (attribution.priceDelayNotice) warnings.push(attribution.priceDelayNotice);
+        if (needsFundPrices && !prices.length && !profile) warnings.push(await unknownEtfWarning(ticker));
         const closes = prices.filter((row) => typeof row.closePrice === "number" && row.closePrice > 0)
           .map((row) => ({ date: row.tradeDate, close: row.closePrice as number }));
         const included = dividendWarning(dividends, closes[0] ?? null, closes.at(-1) ?? null, null);

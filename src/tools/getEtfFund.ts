@@ -63,7 +63,7 @@ interface ListingRow extends Stock {
  * Other funds whose tickers share this one's symbol before the venue suffix:
  * COPX is Global X's US fund, COPX.L its UCITS fund -- two funds, not two venues.
  */
-async function symbolSiblings(ticker: string, excludeIsin: string | null): Promise<Array<Record<string, unknown>>> {
+export async function symbolSiblings(ticker: string, excludeIsin: string | null): Promise<Array<Record<string, unknown>>> {
   const base = ticker.split(".")[0];
   if (!base) return [];
   const rows = await safe(bullrunGet<ListingRow[]>("/api/etfs", {
@@ -83,6 +83,15 @@ async function symbolSiblings(ticker: string, excludeIsin: string | null): Promi
     exchanges: [...new Set(group.map((row) => row.exchange).filter(Boolean))],
     tradingCurrencies: [...new Set(group.map((row) => row.currency).filter(Boolean))],
   }));
+}
+
+/** For a ticker no fund listing carries: the listings that share its symbol, or where to look. */
+export async function unknownEtfWarning(ticker: string): Promise<string> {
+  const siblings = await symbolSiblings(ticker, null);
+  return siblings.length
+    ? `No ETF listing is called exactly ${ticker}. Listings with this symbol: ${siblings.map(fund =>
+      `${(fund.tickers as string[]).join(", ")} (${fund.name}, ${fund.fundIsin ?? "no ISIN"})`).join("; ")}. Repeat the call with one of these tickers.`
+    : `No ETF listing matches ${ticker}. Use search_etfs to find the right ticker.`;
 }
 
 const inputSchema = {

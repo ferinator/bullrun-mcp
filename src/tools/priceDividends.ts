@@ -8,6 +8,14 @@ interface PriceDividends {
 
 export interface ClosePoint { date: string; close: number }
 
+interface QuotedBar {
+  tradeDate: string;
+  closePrice?: number | null;
+  openPrice?: number | null;
+  highPrice?: number | null;
+  lowPrice?: number | null;
+}
+
 /** The dividends earlier prices of a listing are reduced by, or null when that cannot be read. */
 export async function readPriceDividends(ticker: string): Promise<PriceDividends | null> {
   try { return await bullrunGet<PriceDividends>(`/api/prices/${encodeURIComponent(ticker)}/dividends`); }
@@ -28,4 +36,16 @@ export function dividendWarning(known: PriceDividends | null, first: ClosePoint 
   const quoted = first.close / factor;
   const change = (last.close / quoted - 1) * 100;
   return `${start} As quoted, the price went from ${Number(quoted.toPrecision(6))} on ${first.date} to ${Number(last.close.toPrecision(6))} on ${last.date}: ${change >= 0 ? "+" : ""}${change.toFixed(2)}% for the price alone.`;
+}
+
+/** Bars with the prices as quoted: what is known to have been taken out of earlier ones goes back in. */
+export function quotedBars<T extends QuotedBar>(known: PriceDividends | null, rows: T[]): T[] {
+  const found = (Array.isArray(known?.dividends) ? known.dividends : []).filter(d => d.factor != null);
+  if (!found.length) return rows;
+  return rows.map(row => {
+    const kept = found.reduce((product, d) => d.exDate > row.tradeDate ? product * (d.factor as number) : product, 1);
+    if (kept === 1) return row;
+    const quoted = (price: number | null | undefined) => price == null ? price : Number((price / kept).toPrecision(6));
+    return { ...row, closePrice: quoted(row.closePrice), openPrice: quoted(row.openPrice), highPrice: quoted(row.highPrice), lowPrice: quoted(row.lowPrice) };
+  });
 }

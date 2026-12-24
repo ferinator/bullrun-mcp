@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
-import { identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
+import { dividendCurrencyWarnings, dividendInReportingCurrency, identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
+import { compareText } from "../compareText.js";
 
 interface Financials {
   ticker: string;
@@ -184,6 +185,7 @@ function toQualityRow(
   previousOlder: Financials | null,
   estimatedWaccPct: number | null,
   fallbackTaxRatePct: number | null,
+  quoteCurrency: string | null,
 ): QualityRow {
   const tax = taxRate(row, fallbackTaxRatePct);
   const invested = investedCapital(row);
@@ -228,8 +230,8 @@ function toQualityRow(
       capexToRevenuePct: pct(row.capitalExpenditure == null ? null : Math.abs(row.capitalExpenditure), row.revenue),
       dividendsPerShare: row.dividendsPerShare,
       dividendPayoutRatioPct:
-        row.dividendsPerShare != null && row.dilutedEps != null && row.dilutedEps > 0
-          ? pct(row.dividendsPerShare, row.dilutedEps)
+        row.dilutedEps != null && row.dilutedEps > 0
+          ? pct(dividendInReportingCurrency(row.dividendsPerShare, quoteCurrency ?? row.sourceCurrency, row.sourceCurrency), row.dilutedEps)
           : null,
       dividendPerShareGrowthPct: dpsGrowth,
       dilutedAverageShares: row.dilutedAverageShares,
@@ -272,7 +274,7 @@ function buildFlags(latest: QualityRow | null): Flag[] {
 }
 
 function sourceCurrencies(rows: QualityRow[]): string[] {
-  return [...new Set(rows.map((row) => row.sourceCurrency).filter((currency): currency is string => !!currency))].sort();
+  return [...new Set(rows.map((row) => row.sourceCurrency).filter((currency): currency is string => !!currency))].sort(compareText);
 }
 
 const inputSchema = {
@@ -321,12 +323,19 @@ export function registerGetQualityMoatMetrics(server: McpServer): void {
             rows[i + 1] ?? null,
             args.estimatedWaccPct ?? null,
             args.taxRateFallbackPct,
+            stock?.currency ?? null,
           ));
         const latest = history[0] ?? null;
 
         const warnings: string[] = [];
         if (!stock) warnings.push("No exact stock identity row was found; statement rows are still keyed by the requested ticker.");
         if (history.length === 0) warnings.push("No usable annual financial rows found in the requested window.");
+        if (rows.some((row) => row.dividendsPerShare != null)) {
+          warnings.push(...dividendCurrencyWarnings(stock?.currency, rows.map((row) => row.sourceCurrency)));
+          const gap = rows.some((row) => row.dividendsPerShare != null && row.dilutedEps != null && row.dilutedEps > 0
+            && dividendInReportingCurrency(row.dividendsPerShare, stock?.currency ?? row.sourceCurrency, row.sourceCurrency) == null);
+          if (gap) warnings.push("The payout ratio is left out for years reported in another currency than the shares trade in; no exchange rate is applied here. screen_stocks converts it (payoutRatioPct).");
+        }
         if (args.estimatedWaccPct == null) warnings.push("WACC is not estimated from the database. Pass estimatedWaccPct to compute ROIC spread against your own WACC assumption.");
         warnings.push("Buybacks are approximated from diluted average share-count changes; cash spent on repurchases is not stored in the current schema.");
         warnings.push("M&A cash-flow history, auditor changes, insider transactions, and congressional-trading transactions are not stored in the current MCP/API data contract.");
@@ -341,6 +350,7 @@ export function registerGetQualityMoatMetrics(server: McpServer): void {
             annualRows: history.length,
             latestFiscalYear: latest?.fiscalYear ?? null,
             sourceCurrencies: sourceCurrencies(history),
+            dividendsPerShareCurrency: stock?.currency ?? null,
             estimatedWaccPct: args.estimatedWaccPct ?? null,
             taxRateFallbackPct: args.taxRateFallbackPct,
           },

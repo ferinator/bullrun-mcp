@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { errorText, identityPayload, resolveStockTicker, TICKER_CONVENTION, tickerNotFoundText } from "./stockIdentity.js";
+import { compareText } from "../compareText.js";
 
 interface OperatingKpi {
   ticker: string;
@@ -82,8 +83,8 @@ export function registerGetOperatingKpis(server: McpServer): void {
           coverage: {
             rows: kpis.length,
             feedStatus: "curated_only_no_automatic_feed",
-            distinctMetrics: [...new Set(kpis.map((row) => row.metricKey))].sort(),
-            categories: [...new Set(kpis.map((row) => row.metricCategory).filter(Boolean))].sort(),
+            distinctMetrics: [...new Set(kpis.map((row) => row.metricKey))].sort(compareText),
+            categories: [...new Set(kpis.map((row) => row.metricCategory).filter((category): category is string => !!category))].sort(compareText),
           },
           latestByMetric: latestByMetric(kpis).map((row) => ({ ...row, period: periodLabel(row) })),
           kpis: kpis.map((row) => ({ ...row, period: periodLabel(row) })),

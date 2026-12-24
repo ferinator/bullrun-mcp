@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { labelQuarter, quarterLabels, type LabelledQuarter } from "./fiscalPeriods.js";
-import {
+import { dividendCurrencyWarnings,
   failureText,
   identityPayload,
   resolveStockTicker,
@@ -194,6 +194,7 @@ export function registerGetStockMetrics(server: McpServer): void {
                 totalAssets: fin.totalAssets,
                 stockholdersEquity: fin.stockholdersEquity,
                 dividendsPerShare: tidy(fin.dividendsPerShare),
+                ...(fin.dividendsPerShare != null ? { dividendsPerShareCurrency: identity?.currency ?? null } : {}),
               }
             : null,
           description: summary ? (summary.length > 900 ? `${summary.slice(0, 900)}...` : summary) : null,
@@ -212,6 +213,7 @@ export function registerGetStockMetrics(server: McpServer): void {
           warnings: [
             ...(price?.delayNotice ? [price.delayNotice] : []),
             ...failed,
+            ...(fin?.dividendsPerShare != null ? dividendCurrencyWarnings(identity?.currency, [fin.sourceCurrency]) : []),
             ...(finPeriod?.warning ? [finPeriod.warning] : []),
             ...(fin && finPeriod ? reportedEbitdaWarnings([{
               period: finPeriod.period,
