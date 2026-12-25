@@ -8,6 +8,7 @@ import { toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
 import { createMcpServer } from "./mcpServer.js";
 import { createModernMcpServer } from "./sdkV2.js";
 import { config } from "./bullrun.js";
+import { LOGO_FILE, LOGO_PATH, SETUP_PAGE } from "./identity.js";
 import { runWithAuth } from "./auth/context.js";
 import { runWithMcpUsage, type McpUsageContext } from "./usage/context.js";
 import { clientIpFromRequest } from "./usage/clientIp.js";
@@ -52,6 +53,8 @@ const LEGACY_AUTH_MCP_PATH = "/account/legacy/mcp";
  * MCP_REQUIRE_AUTH; a presented token is still validated.
  */
 const RESEARCH_MCP_PATH = "/research/mcp";
+/** The address without a path, as people paste it: the same server as `/mcp`. */
+const BARE_PATH = "/";
 type Catalog = "full" | "legacy" | "research";
 
 app.get("/health", (_req: Request, res: Response) => {
@@ -74,6 +77,12 @@ app.get("/health", (_req: Request, res: Response) => {
     sessions: { open: sessions.size, max: MAX_SESSIONS, idleTtlSeconds: Math.round(SESSION_IDLE_TTL_MS / 1000) },
     uptimeSeconds: Math.round(process.uptime()),
   });
+});
+
+/** The logo: apps read its address from the server identity or ask for the usual favicon. */
+app.get([LOGO_PATH, "/favicon.ico"], (_req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.redirect(LOGO_FILE);
 });
 
 /**
@@ -156,6 +165,14 @@ app.get("/.well-known/google-connected-apps", (_req: Request, res: Response) => 
   res.json({ verification_tokens: GOOGLE_CONNECTED_APPS_VERIFICATION_TOKENS });
 });
 
+// Someone who opens an MCP address in a browser gets the setup page. MCP clients ask for JSON
+// or an event stream, never for a web page, so they pass.
+app.get([BARE_PATH, "/mcp", AUTH_MCP_PATH, RESEARCH_MCP_PATH], (req: Request, res: Response, next: NextFunction) => {
+  res.vary("Accept");
+  if (req.headers.accept?.includes("text/html")) res.redirect(SETUP_PAGE);
+  else next();
+});
+
 /**
  * Auth gate for `/mcp`-style requests (Phase 3 / T3.2). When a bearer token is present it is
  * validated and the caller is run inside an AsyncLocalStorage context so tools forward it to
@@ -197,6 +214,7 @@ function authGate(policy: "configured" | "required" | "optional") {
 // `AUTH_MCP_PATH`: always requires a valid token, so an unauthenticated client gets the 401
 // that drives a Claude connector into the OAuth sign-in flow.
 app.use("/mcp", authGate("configured"));
+app.all(BARE_PATH, authGate("configured")); // not use(): that would cover every path
 app.use(AUTH_MCP_PATH, authGate("required"));
 app.use(LEGACY_MCP_PATH, authGate("configured"));
 app.use(LEGACY_AUTH_MCP_PATH, authGate("required"));
@@ -383,6 +401,7 @@ async function handleMcpPost(req: Request, res: Response): Promise<void> {
 // context is set per-request by the gate above; session state is keyed by Mcp-Session-Id,
 // not by path, so a session started on either endpoint resolves the same transport.
 const postMcp = (req: Request, res: Response) => routeMcpRequest(req, res, () => handleMcpPost(req, res));
+app.post(BARE_PATH, postMcp);
 app.post("/mcp", postMcp);
 app.post(AUTH_MCP_PATH, postMcp);
 app.post(LEGACY_MCP_PATH, postMcp);
@@ -410,6 +429,8 @@ async function handleSessionRequest(req: Request, res: Response): Promise<void> 
   await session.transport.handleRequest(req, res);
 }
 const sessionMcp = (req: Request, res: Response) => routeMcpRequest(req, res, () => handleSessionRequest(req, res));
+app.get(BARE_PATH, sessionMcp);
+app.delete(BARE_PATH, sessionMcp);
 app.get("/mcp", sessionMcp);
 app.delete("/mcp", sessionMcp);
 app.get(AUTH_MCP_PATH, sessionMcp);

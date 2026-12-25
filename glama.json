@@ -3,8 +3,8 @@
   "maintainers": [
     "ferinator"
   ],
-  "name": "Bullrun: Global Stock & UCITS ETF Research",
-  "description": "Screen global stocks, compare UCITS ETF costs and holdings, and explore company risks. Public research needs no account or API key. Bullrun includes 500 successful tool calls per rolling 24 hours, shared by anonymous network or counted per connected account. Failed calls do not count.",
+  "name": "Bullrun: Stock Market Data & UCITS ETF Research",
+  "description": "Stock market data, stock analysis and a stock screener for global stocks, with dividends, earnings, insider trades and company risk, plus UCITS ETF comparison and portfolio analysis. Public research needs no account or API key. Bullrun includes 500 successful tool calls per rolling 24 hours, shared by anonymous network or counted per connected account. Failed calls do not count.",
   "type": "mcp_server",
   "status": "beta",
   "transport": [
@@ -16,6 +16,13 @@
     "stocks",
     "stock-research",
     "stock-screener",
+    "stock-market",
+    "stock-analysis",
+    "market-data",
+    "investing",
+    "dividends",
+    "earnings",
+    "insider-trading",
     "screening",
     "financial-data",
     "fundamentals",
@@ -26,6 +33,7 @@
     "etf",
     "ucits",
     "etf-overlap",
+    "etf-comparison",
     "isin",
     "portfolio",
     "risk",

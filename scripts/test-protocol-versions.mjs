@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { after, before, test } from 'node:test'
@@ -99,6 +100,7 @@ async function connect(path = '/mcp', headers = {}, legacy = false) {
 test('one endpoint serves current stateless MCP and existing session clients with the same catalog', async () => {
   const modern = await connect()
   const legacy = await connect('/mcp', {}, true)
+  assert.equal((await (await connect('/')).client.listTools()).tools.length, 49)
   assert.equal(modern.client.getProtocolEra(), 'modern')
   assert.equal(modern.transport.sessionId, undefined)
   assert.ok(legacy.transport.sessionId)
@@ -108,9 +110,32 @@ test('one endpoint serves current stateless MCP and existing session clients wit
   assert.doesNotMatch(JSON.stringify(a), /"\$ref"/)
   assert.equal((await modern.client.listPrompts()).prompts.length, 8)
   assert.equal(a.tools.find(t => t.name === 'get_financial_history').inputSchema.properties.years.default, 5)
+  const refused = await modern.client.callTool({ name: 'get_financial_history', arguments: { ticker: 'MSFT', period: 'quarterly' } })
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /has no period/)
   const result = await modern.client.callTool({ name: 'screen_stocks', arguments: { action: 'list_presets' } })
   assert.equal(payload(result).action, 'list_presets')
   assert.equal(result._meta['io.modelcontextprotocol/serverInfo'].name, 'bullrun-mcp')
+})
+
+test('apps get a name, a description and a logo from the server\'s own address', async () => {
+  const modern = await connect(), legacy = await connect('/mcp', {}, true)
+  const registry = JSON.parse(readFileSync(new URL('../server.json', import.meta.url), 'utf8'))
+  for (const identity of [modern.client.getServerVersion(), legacy.client.getServerVersion()]) {
+    assert.equal(identity.name, 'bullrun-mcp')
+    assert.equal(identity.title, 'Bullrun')
+    assert.equal(identity.description, registry.description)
+    assert.equal(identity.websiteUrl, registry.websiteUrl)
+    // VS Code ignores a logo from another host than the server's.
+    const logo = new URL(identity.icons[0].src)
+    assert.equal(logo.origin, resource)
+    assert.equal(identity.icons[0].mimeType, 'image/png')
+    for (const path of [logo.pathname, '/favicon.ico']) {
+      const answer = await fetch(base + path, { redirect: 'manual' })
+      assert.equal(answer.status, 302)
+      assert.equal(answer.headers.get('location'), registry.icons[0].src)
+    }
+  }
 })
 
 test('modern schemas keep defaults, collection bounds and refinements before tool execution', async () => {

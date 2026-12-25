@@ -1,4 +1,4 @@
-# Bullrun: Global Stock & UCITS ETF Research
+# Bullrun: Stock Market Data & UCITS ETF Research
 
 Research global stocks and UCITS ETFs in Claude with [Bullrun](https://bull-run.org). Compare fund fees and holdings, or explore a company's financials, risks and valuation signals. The plugin includes Bullrun's public research connector and two research skills. Results show their dates and coverage limits. No account or API key is needed.
 

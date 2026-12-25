@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunPost } from "../bullrun.js";
 import { requireUserScope } from "../auth/scopes.js";
+import { strictItem } from "./strictInput.js";
 
 interface AiDraftPosition {
   ticker: string;
@@ -35,7 +36,7 @@ interface BasketDraftResponse {
   unresolved: string[];
 }
 
-const positionSchema = z.object({
+const positionSchema = strictItem("A position", {
   ticker: z
     .string()
     .describe("Exact Bullrun ticker, used verbatim (never re-picked), e.g. VWCE.DE, SMH, ROG.SW."),

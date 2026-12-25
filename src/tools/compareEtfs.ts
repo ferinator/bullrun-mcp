@@ -7,10 +7,13 @@ import { anchoredWindow, calculatePriceRisk, pricesAscending, roundMetric } from
 import { quotedBars, readPriceDividends } from "./priceDividends.js";
 import { calculateEtfOverlap } from "./etfOverlap.js";
 import { priceAttribution } from "./stockPriceHistoryData.js";
+import { unknownEtfWarning } from "./getEtfFund.js";
 import {
   etfClassification,
-  findExactEtf,
   fractionToPct,
+  resolveFundTickers,
+  sizeBasisWarnings,
+  sizeSource,
   toolResult,
   type EtfHolding,
   type EtfPrice,
@@ -23,7 +26,7 @@ const comparisonModule = z.enum([
 
 const inputSchema = {
   tickers: z.array(z.string().min(1)).min(2).max(10)
-    .describe("Two to ten exact Bullrun ETF listing tickers."),
+    .describe("Two to ten ETF tickers, e.g. EUNL.DE. Without the exchange ending (VWCE) a symbol works when it belongs to one fund."),
   include: z.array(comparisonModule).min(1).max(10)
     .default(["classification", "market", "fund_data", "costs", "income", "benchmark"])
     .describe("Selected comparison modules. overlap is opt-in and returns pairwise shared holdings and weighted overlap from each fund's latest stored snapshot."),
@@ -75,7 +78,9 @@ export function registerCompareEtfs(server: McpServer): void {
     async (args) => {
       try {
         requirePublicScope("read:market");
-        const tickers = [...new Set(args.tickers.map((ticker) => ticker.trim().toUpperCase()))];
+        const typed = [...new Set(args.tickers.map((ticker) => ticker.trim().toUpperCase()))];
+        const funds = [...new Map((await resolveFundTickers(typed)).map((fund) => [fund.ticker, fund])).values()];
+        const tickers = funds.map((fund) => fund.ticker);
         if (tickers.length < 2) throw new Error("At least two distinct ETF tickers are required.");
         const include = [...new Set(args.include)];
         const needsPrices = include.some((module) => ["market", "performance", "risk"].includes(module));
@@ -85,11 +90,10 @@ export function registerCompareEtfs(server: McpServer): void {
         // Enough bars to reach the window's anchor even across holidays (weekday bars ~0.71/day).
         const limit = Math.min(1400, Math.max(2, Math.ceil((args.performanceDays + 45) * 0.75) + 15));
 
-        const bundles = await Promise.all(tickers.map(async (ticker) => {
+        const bundles = await Promise.all(funds.map(async ({ ticker, listing: identity }) => {
           const enc = encodeURIComponent(ticker);
-          const [identity, profile, priceResult, dividends, holdingResult] = await Promise.all([
-            findExactEtf(ticker),
-            safe(bullrunGet<EtfProfile>(`/api/etfs/${enc}/profile`)),
+          const [profile, priceResult, dividends, holdingResult] = await Promise.all([
+            safe(bullrunGet<EtfProfile>(`/api/etfs/${enc}/profile`, include.includes("fund_data") ? { amounts: "usd" } : undefined)),
             needsPrices ? safe(bullrunGet<EtfPrice[]>(`/api/prices/${enc}`, { limit })) : Promise.resolve(null),
             needsReturns ? readPriceDividends(ticker) : Promise.resolve(null),
             needsHoldings ? settle(bullrunGet<EtfHolding[]>(`/api/etfs/${enc}/holdings`, { limit: 25000 })) : Promise.resolve(NOT_REQUESTED),
@@ -122,6 +126,8 @@ export function registerCompareEtfs(server: McpServer): void {
           });
           if (include.includes("fund_data")) Object.assign(row, {
             nav: profile?.nav ?? null,
+            aumUsd: profile?.totalAssetsUsd ?? null,
+            ...sizeSource(profile),
             aum: profile?.totalAssets ?? null,
             aumCurrency: null,
           });
@@ -175,10 +181,12 @@ export function registerCompareEtfs(server: McpServer): void {
         const warnings = [
           "Performance and risk use close-price returns, not distribution-adjusted total returns.",
         ];
+        warnings.push(...funds.flatMap((fund) => fund.note ? [fund.note] : []));
         const delayNotice = priceAttribution(bundles.flatMap((bundle) => bundle.prices)).priceDelayNotice;
         if (delayNotice) warnings.unshift(delayNotice);
         if (unresolved.length) {
-          warnings.unshift(`${unresolved.join(", ")} did not match any Bullrun ETF listing (found=false; its fields are empty, not zero). Check the ticker with search_etfs.`);
+          warnings.unshift(`${unresolved.join(", ")} did not match any Bullrun ETF listing (found=false; its fields are empty, not zero).`,
+            ...await Promise.all(unresolved.map(unknownEtfWarning)));
         }
         if (include.includes("performance") && rows.some((row) => row.found && row.performanceWindowComplete === false)) {
           warnings.push(`At least one fund has less than ${args.performanceDays} days of price history (performanceWindowComplete=false); its return covers a shorter window and is not comparable.`);
@@ -186,7 +194,11 @@ export function registerCompareEtfs(server: McpServer): void {
         if (include.includes("performance") && new Set(rows.filter((row) => row.found).map((row) => row.performanceCurrency)).size > 1) {
           warnings.push("The funds trade in different currencies; their price returns include each currency's move and are not FX-adjusted.");
         }
-        if (include.includes("fund_data")) warnings.push("AUM and NAV currencies are not stored; cross-currency comparisons are not normalized.");
+        const unsized = include.includes("fund_data") ? rows.filter((row) => row.found && row.aumUsd == null).map((row) => row.ticker) : [];
+        if (include.includes("fund_data")) {
+          warnings.push("aumUsd is the fund's size in US dollars and what highestAum compares. aum and nav are the stored figures, whose currencies are not named.", ...sizeBasisWarnings(rows));
+          if (unsized.length) warnings.push(`No largest fund is named: the size of ${unsized.join(", ")} is not known.`);
+        }
         if (include.includes("holdings") && rows.some((row) => row.holdingsComplete !== true)) warnings.push("At least one ETF has partial or unknown holdings coverage.");
         // With overlap requested its own warnings name the failed reads.
         const failedHoldings = bundles.filter((bundle) => bundle.holdingsFailure);
@@ -202,8 +214,8 @@ export function registerCompareEtfs(server: McpServer): void {
           rows,
           leaders: {
             lowestExpenseRatio: leader(rows, "expenseRatioPct", "min"),
-            highestAum: leader(rows, "aum", "max"),
-            highestYield: leader(rows, "yieldTtmPct", "max"),
+            highestAum: unsized.length ? null : leader(rows, "aumUsd", "max"),
+            highestYield: leader(rows.filter((row) => Number(row.yieldTtmPct) > 0), "yieldTtmPct", "max"),
             highestPriceReturn: leader(rows, "priceReturnPct", "max"),
             lowestVolatility: leader(rows, "volatilityAnnualizedPct", "min"),
           },

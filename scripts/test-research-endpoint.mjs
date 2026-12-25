@@ -162,6 +162,33 @@ test('research sessions are isolated from the full catalog and still validate a 
   } finally { await stopApp(app) }
 })
 
+test('the bare address is the same server as /mcp, and a browser is sent to the setup page', async () => {
+  const app = await startApp({ MCP_REQUIRE_AUTH: 'false' })
+  try {
+    const { sessionId } = await initialize(app.url, '/')
+    const list = await rpc(app.url, '/', 'tools/list', undefined, { sessionId })
+    assert.equal(list.body.result.tools.length, 49)
+    assert.equal((await rpc(app.url, '/mcp', 'ping', undefined, { sessionId })).status, 200)
+
+    const get = (path, accept) => fetch(app.url + path, { headers: { accept }, redirect: 'manual' })
+    for (const path of ['/', '/mcp', '/account/mcp', '/research/mcp']) {
+      const page = await get(path, 'text/html,application/xhtml+xml,*/*;q=0.8')
+      assert.equal(page.status, 302, path)
+      assert.equal(page.headers.get('location'), 'https://bull-run.org/mcp')
+    }
+    // A client opening its event stream, or a health check, is answered as before.
+    assert.equal((await get('/', 'text/event-stream')).status, 400)
+    assert.equal((await get('/mcp', '*/*')).status, 400)
+    assert.equal((await get('/account/mcp', '*/*')).status, 401)
+    assert.equal((await get('/health', 'text/html')).status, 200)
+    assert.equal((await get('/nothing-here', 'text/html')).status, 404)
+    assert.equal((await fetch(app.url + '/', { method: 'DELETE', headers: { 'mcp-session-id': sessionId } })).status, 200)
+  } finally { await stopApp(app) }
+
+  const closed = await startApp()
+  try { assert.equal((await rpc(closed.url, '/', 'initialize', {})).status, 401) } finally { await stopApp(closed) }
+})
+
 test('every research example matches its tool input schema', async () => {
   process.env.BULLRUN_API_BASE = `http://127.0.0.1:${apiServer.address().port}`
   process.env.BULLRUN_API_TIMEOUT_MS = '250'

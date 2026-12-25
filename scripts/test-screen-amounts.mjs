@@ -110,3 +110,40 @@ test("funds are ranked by dollar size, one figure per fund, and missing sizes ar
   assert.match(text, /HOLDINGS_VALUE: no size is stored/);
   assert.doesNotMatch(text, /not guaranteed to be the global top/);
 });
+
+const profile = (ticker, extra) => { answers[`/api/etfs/${ticker}/profile`] = { ticker, fundName: ticker, totalAssets: null, ...extra }; };
+const compare = async (...tickers) => (await call("compare_etfs", { tickers, include: ["fund_data", "income"] })).data;
+
+test("the largest of the compared funds is the one with most dollars", async () => {
+  profile("EUNL.DE", { totalAssetsUsd: 152450000000, sizeBasis: "HOLDINGS_VALUE", sizeAsOf: "2026-10-08", yieldTtm: 0 });
+  profile("VWCE.DE", { totalAssetsUsd: 75700000000, sizeBasis: "STORED", totalAssets: 64200000000, yieldTtm: 0 });
+  // Yen: the largest stored figure, and the smallest fund.
+  profile("GQJY.DE", { totalAssetsUsd: 710000000, sizeBasis: "STORED", totalAssets: 114852000000 });
+  const data = await compare("EUNL.DE", "VWCE.DE", "GQJY.DE");
+  assert.ok(requests.filter(request => request.path.endsWith("/profile")).every(request => request.query.amounts === "usd"));
+  assert.deepEqual(data.leaders.highestAum, { ticker: "EUNL.DE", value: 152450000000, field: "aumUsd" });
+  assert.equal(data.leaders.highestYield, null, "a fund that pays nothing has no highest yield");
+  assert.equal(data.rows[0].sizeAsOf, "2026-10-08");
+  assert.equal(data.rows[1].aum, 64200000000);
+  assert.match(data.warnings.join("\n"), /HOLDINGS_VALUE: no size is stored/);
+  assert.doesNotMatch(data.warnings.join("\n"), /No largest fund/);
+});
+
+test("no largest fund is named while the size of one is not known", async () => {
+  profile("VWCE.DE", { totalAssetsUsd: 75700000000, sizeBasis: "STORED", yieldTtm: 0.015 });
+  profile("IWDG.L", { yieldTtm: null });
+  const data = await compare("VWCE.DE", "IWDG.L");
+  assert.equal(data.leaders.highestAum, null);
+  assert.equal(data.leaders.highestYield.ticker, "VWCE.DE");
+  assert.match(data.warnings.join("\n"), /No largest fund is named: the size of IWDG\.L is not known/);
+});
+
+test("an index group gives each fund's size in dollars and says where it comes from", async () => {
+  const world = (ticker, extra) => ({ ticker, fundIsin: ticker, fundName: ticker, expenseRatio: 0.002, listingCount: 1, venues: ["LSE"], ...extra });
+  answers["/api/etfs/index/MSCI_WORLD"] = { indexKey: "MSCI_WORLD", fundCount: 2, fundsWithFee: 2, fundsWithoutFee: 0, cheapestFee: 0.002, dearestFee: 0.002,
+    funds: [world("EUNL.DE", { totalAssetsUsd: 152450000000, sizeBasis: "HOLDINGS_VALUE", sizeAsOf: "2026-10-08" }), world("IWDG.L", { totalAssets: null })] };
+  const { data } = await call("get_etf_index_group", { indexKey: "MSCI_WORLD" });
+  assert.deepEqual(data.funds.map(row => [row.totalAssetsUsd, row.sizeBasis]), [[152450000000, "HOLDINGS_VALUE"], [null, undefined]]);
+  assert.match(data.warnings.join("\n"), /HOLDINGS_VALUE: no size is stored/);
+  assert.doesNotMatch(data.warnings.join("\n"), /STORED_CURRENCY_ASSUMED/);
+});

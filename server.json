@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "org.bull-run/bullrun",
-  "title": "Bullrun: Global Stock & UCITS ETF Research",
-  "description": "Research global stocks and UCITS ETFs for free. 500 successful tool calls per rolling 24 hours.",
-  "version": "0.10.1",
+  "title": "Bullrun: Stock Market Data & UCITS ETF Research",
+  "description": "Stock market data, stock analysis, stock screener, dividends and ETF comparison. Free, no sign-up.",
+  "version": "0.10.2",
   "websiteUrl": "https://bull-run.org/mcp",
   "icons": [
     {

@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { getAuth } from "../auth/context.js";
 import { getGateway } from "../gateway/context.js";
 import { getMcpUsage } from "./context.js";
+import { fetchWhenUp } from "../upstream.js";
 import { allowanceMessage, parseQuotaNotice, type QuotaNotice } from "./allowance.js";
 import { capacityMessage, parseCapacityNotice } from "./operation.js";
 import type { McpOperationLease } from "./context.js";
@@ -76,15 +77,17 @@ async function control(action: "reserve" | "finish" | "status", operationId: str
     userId: identity ? identity.userId : auth?.userId, success,
     ...(action === "reserve" ? { toolName: getMcpUsage()?.toolName } : {}) });
   const url = new URL(`/api/internal/mcp-allowance/${action}`, process.env.BULLRUN_API_BASE ?? "http://localhost:8085");
-  const timestamp = String(Math.floor(Date.now() / 1000));
   const digest = createHash("sha256").update(body).digest("hex");
-  const canonical = ["mcp-allowance", "POST", url.pathname, timestamp, digest].join("\n");
-  const response = await fetch(url, { method: "POST", body, signal: AbortSignal.timeout(2000), headers: {
-    "content-type": "application/json", "X-Bullrun-Client": "mcp",
-    "X-Bullrun-Mcp-Allowance-Timestamp": timestamp,
-    "X-Bullrun-Mcp-Allowance-Signature": createHmac("sha256", secret).update(canonical).digest("hex"),
-    ...(action === "reserve" && auth?.token ? { authorization: `Bearer ${auth.token}` } : {}),
-  } });
+  const response = await fetchWhenUp(url, () => {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const canonical = ["mcp-allowance", "POST", url.pathname, timestamp, digest].join("\n");
+    return { method: "POST", body, signal: AbortSignal.timeout(2000), headers: {
+      "content-type": "application/json", "X-Bullrun-Client": "mcp",
+      "X-Bullrun-Mcp-Allowance-Timestamp": timestamp,
+      "X-Bullrun-Mcp-Allowance-Signature": createHmac("sha256", secret).update(canonical).digest("hex"),
+      ...(action === "reserve" && auth?.token ? { authorization: `Bearer ${auth.token}` } : {}),
+    } };
+  });
   return { ok: response.ok, status: response.status, text: await response.text() };
 }
 

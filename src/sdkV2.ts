@@ -11,8 +11,8 @@ import { listedTools } from "./tools/mergedTools.js";
  * the same inputs to v2. No v1 protocol or transport objects enter the v2 server.
  * The JSON Schema is the input side (defaulted fields stay optional), as draft-07
  * with every reused schema inlined, matching what zod-to-json-schema emitted.
- * Plain objects keep additionalProperties: false as before: unknown keys are
- * stripped anyway, and strict tool-calling clients expect closed objects.
+ * Plain objects keep additionalProperties: false as before: a tool refuses unknown
+ * keys (strictInput.ts), and strict tool-calling clients expect closed objects.
  */
 export function standardSchema(schemaOrShape: unknown): StandardSchemaWithJSON {
   const schema = schemaOrShape instanceof z.ZodType

@@ -2,11 +2,11 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { roundMetric } from "./etfAnalytics.js";
-import { fractionToPct, mapWithConcurrency, toolResult, type EtfHolding } from "./etfData.js";
+import { fractionToPct, mapWithConcurrency, resolveFundTickers, toolResult, type EtfHolding } from "./etfData.js";
 import { readPublicEtfHoldings, readPublicEtfProfile } from "./etfPublicReads.js";
 import { classifyHoldings, type Classified } from "./getEtfExposures.js";
 import { countryName, HoldingMatcher, identify, majorCurrency, normalizeCountry, normalizeSector } from "./holdingIdentity.js";
-import { errorText, failureText, resolveStockTicker, settle, tickerNotFoundText } from "./stockIdentity.js";
+import { errorText, failureText, resolveStockTicker, settle, tickerNotFoundText, type TickerResolution } from "./stockIdentity.js";
 import { compareText } from "../compareText.js";
 
 /** What a basket line turned out to be; "unopened" is a fund whose holdings are not stored or not loaded. */
@@ -21,8 +21,16 @@ interface Company { symbol: string | null; name: string | null; weightPct: numbe
 const UNKNOWN = "Not known";
 const CASH = "Cash & derivatives";
 
-async function readLine(typed: string, weightPct: number): Promise<Line | { failed: string }> {
+/** A stored ticker, or a fund written without its exchange ending: VWCE for VWCE.DE. */
+async function resolveLine(typed: string): Promise<TickerResolution> {
   const resolution = await resolveStockTicker(typed);
+  if (resolution.ticker || resolution.candidates.length) return resolution;
+  const [fund] = await resolveFundTickers([typed]);
+  return fund.listing ? { ticker: fund.ticker, stock: fund.listing, note: fund.note, candidates: [] } : resolution;
+}
+
+async function readLine(typed: string, weightPct: number): Promise<Line | { failed: string }> {
+  const resolution = await resolveLine(typed);
   if (!resolution.ticker || !resolution.stock) return { failed: tickerNotFoundText(typed, resolution) };
   const { ticker, stock } = resolution;
   const base = { ticker, name: stock.company ?? null, weightPct, expenseRatioPct: null, holdingsAsOf: null, coveredPct: null,

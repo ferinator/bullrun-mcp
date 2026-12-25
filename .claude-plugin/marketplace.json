@@ -1,6 +1,6 @@
 {
   "name": "bullrun",
-  "description": "Global stock and UCITS ETF research in Claude, with data dates and coverage limits.",
+  "description": "Stock market data, stock analysis and UCITS ETF comparison in Claude, with data dates and coverage limits.",
   "owner": {
     "name": "Bullrun",
     "email": "bullrun-info@protonmail.com",
@@ -10,7 +10,7 @@
     {
       "name": "bullrun",
       "source": "./plugin",
-      "description": "Compare UCITS fund fees and holdings, or explore company financials, risks and valuation signals. Public research needs no account or API key. Free use includes 500 successful tool calls per rolling 24 hours, shared by anonymous network.",
+      "description": "Stock market data, stock analysis and a stock screener, with dividends, earnings, company risks and UCITS ETF comparison. Public research needs no account or API key. Free use includes 500 successful tool calls per rolling 24 hours, shared by anonymous network.",
       "category": "finance"
     }
   ]

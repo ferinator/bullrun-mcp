@@ -237,3 +237,86 @@ test("risk history and band changes are options of the tools they belong to", as
   assert.deepEqual(movers.data.movers.map(row => row.ticker), ["UP"]);
   assert.equal((await call("screen_risk_board", { changedWithinDays: 7, bands: ["ACUTE"] })).error, true);
 });
+
+const venue = (ticker, exchange, currency, isin, company) => stock(ticker, company, { quoteType: "ETF", exchange, currency, isin, fundIsin: isin });
+
+test("a fund written without its exchange ending is found, in the currency the others share", async () => {
+  // Asked for VWCE and IWDA on 2026-12-25, compare_etfs found neither.
+  const etfs = [venue("VWCE.DE", "XETRA", "EUR", "IE00BK5BQT80", "Vanguard All-World"), venue("VWCE.MI", "ETFP", "EUR", "IE00BK5BQT80", "Vanguard All-World"),
+    venue("IWDA.L", "LSE", "USD", "IE00B4L5Y983", "iShares World"), venue("IWDA.AS", "XAMS", "EUR", "IE00B4L5Y983", "iShares World"),
+    venue("IWDA.PA", "PA", "CHF", "IE00B4L5Y983", "iShares World")];
+  etfs[4].lifecycleStatus = "DELISTED";
+  answers["/api/etfs"] = etfs;
+  for (const { ticker } of etfs) answers[`/api/etfs/${ticker}/profile`] = { ticker, fundName: `${ticker} name`, expenseRatio: 0.002 };
+  let { data } = await call("compare_etfs", { tickers: ["VWCE", "iwda"], include: ["costs"] });
+  assert.deepEqual(data.tickers, ["VWCE.DE", "IWDA.AS"]);
+  assert.deepEqual(data.rows.map(row => [row.found, row.expenseRatioPct]), [[true, 0.2], [true, 0.2]]);
+  assert.match(data.warnings.join(" "), /IWDA is one fund listed as IWDA\.L, IWDA\.AS; IWDA\.AS \(EUR\) is used here/);
+  assert.match(data.platformLink.url, /\/compare\/vwce\.de-vs-iwda\.as\?/);
+  // A listing that is written out is never swapped for another.
+  ({ data } = await call("compare_etfs", { tickers: ["VWCE", "IWDA.L"], include: ["costs"] }));
+  assert.deepEqual(data.tickers, ["VWCE.DE", "IWDA.L"]);
+  assert.doesNotMatch(data.warnings.join(" "), /IWDA is one fund/);
+  const same = await call("compare_etfs", { tickers: ["VWCE", "VWCE.DE"], include: ["costs"] });
+  assert.equal(same.error, true);
+  assert.match(same.text, /two distinct/);
+});
+
+test("a symbol two funds use is not guessed: both are named", async () => {
+  answers["/api/etfs"] = [venue("GOLD.L", "LSE", "USD", "IE0000000001", "Gold One"), venue("GOLD.PA", "PA", "EUR", "FR0000000002", "Gold Two"),
+    venue("VWCE.DE", "XETRA", "EUR", "IE00BK5BQT80", "Vanguard All-World")];
+  const { data } = await call("compare_etfs", { tickers: ["GOLD", "VWCE"], include: ["costs"] });
+  assert.deepEqual(data.rows.map(row => [row.ticker, row.found]), [["GOLD", false], ["VWCE.DE", true]]);
+  assert.match(data.warnings.join(" "), /Listings with this symbol: GOLD\.L \(Gold One.*GOLD\.PA \(Gold Two/);
+});
+
+test("a US fund whose symbol means another fund in Europe is read as written, with a note", async () => {
+  answers["/api/etfs"] = [venue("SPYI", "CBOE BZX", "USD", "US78433H3030", "Neos High Income"), venue("SPYI.DE", "XETRA", "EUR", "IE00B3YLTY66", "SPDR ACWI IMI"),
+    venue("SPYI.MI", "ETFP", "EUR", "IE00B3YLTY66", "SPDR ACWI IMI"), venue("SPY", "NYSE ARCA", "USD", "US78462F1030", "SPDR S&P 500"), venue("SPY.AX", "AU", "AUD", null, "SPDR S&P 500")];
+  const { data } = await call("compare_etfs", { tickers: ["SPYI", "SPY"], include: ["costs"] });
+  assert.deepEqual(data.tickers, ["SPYI", "SPY"]);
+  const notes = data.warnings.join(" ");
+  assert.match(notes, /SPYI is read as Neos High Income, CBOE BZX\. Another fund has the same symbol: SPYI\.\w+ \(SPDR ACWI IMI\)\./);
+  // SPY.AX has no ISIN, so nothing says that it is another fund.
+  assert.doesNotMatch(notes, /SPY is read as/);
+});
+
+test("a mix opens a fund written without its exchange ending and links to it", async () => {
+  fund("VWCE.DE", [holding("NVDA", "NVIDIA Corp", 60, { holdingIsin: "US67066G1040" }), holding("AAPL", "Apple Inc", 40, { holdingIsin: "US0378331005" })]);
+  answers["/api/etfs"] = [venue("VWCE.DE", "XETRA", "EUR", "IE00BK5BQT80", "Vanguard All-World")];
+  answers["/api/stocks/NVDA"] = stock("NVDA", "NVIDIA Corp", { isin: "US67066G1040" });
+  const { data } = await call("analyze_basket", { holdings: [{ ticker: "NVDA", weight: 20 }, { ticker: "VWCE", weight: 80 }] });
+  assert.deepEqual(data.holdings.map(line => [line.ticker, line.type]), [["NVDA", "stock"], ["VWCE.DE", "fund"]]);
+  assert.equal(data.holdings[1].note, "VWCE is listed as VWCE.DE.");
+  assert.equal(data.topCompanies[0].weightPct, 68);
+  assert.match(data.platformLink.url, /\/etfs\/VWCE\.DE\?.*#etf-holdings$/);
+  delete answers["/api/etfs"];
+  assert.match((await call("analyze_basket", { holdings: [{ ticker: "NOPE", weight: 1 }] })).text, /Nothing was calculated/);
+});
+
+test("the last session's moves come in two lists, and a running session says so", async () => {
+  const move = (ticker, changePct, extra = {}) => ({ ticker, company: `${ticker} Inc`, exchange: "NASDAQ", changePct, relativeVolume: 2.345, asOf: null, ...extra });
+  answers["/api/markets/overview"] = { asOf: "2026-12-25", metrics: [], indices: [] };
+  answers["/api/home/market-radar"] = { tradeDate: "2026-12-24", quoteAsOf: null, volumeAsOf: null, moves: [move("TINY", 126.738), move("DROP", -93.8)],
+    unusualVolume: [move("TINY", 126.738, { relativeVolume: 921.6 })], sectors: [{ sector: "Technology", changePct: 1.1208, previousChangePct: -1.189, stocks: 1305 }],
+    largeMoves: [move("FMG.AX", 6.51, { sector: "Basic Materials", marketCapUsd: 29100000000.4 }), move("MSTR", 7.314, { relativeVolume: null }), move("SMTC", -3.75)] };
+  let { data } = await call("get_global_markets_overview", { sections: ["movers"] });
+  assert.deepEqual(data.movers.largeCompanies.rises.map(row => row.ticker), ["MSTR", "FMG.AX"]);
+  assert.deepEqual(data.movers.largeCompanies.rises[1], { ticker: "FMG.AX", company: "FMG.AX Inc", exchange: "NASDAQ", sector: "Basic Materials",
+    changePct: 6.51, marketCapUsd: 29100000000, timesUsualVolume: 2.3 });
+  assert.equal("timesUsualVolume" in data.movers.largeCompanies.rises[0], false);
+  assert.deepEqual(data.movers.largeCompanies.falls.map(row => row.changePct), [-3.75]);
+  assert.equal(data.movers.anySize.asOf, "close of 2026-12-24");
+  assert.equal(data.movers.unusualVolume.stocks[0].timesUsualVolume, 921.6);
+  assert.deepEqual(data.movers.sectors[0], { sector: "Technology", averageChangePct: 1.12, sessionBeforePct: -1.19, stocks: 1305 });
+  assert.match(data.warnings.join(" "), /traded on 2026-12-24/);
+  answers["/api/home/market-radar"].quoteAsOf = "2026-12-28T15:00:00Z";
+  ({ data } = await call("get_global_markets_overview", { sections: ["movers"] }));
+  assert.equal(data.movers.anySize.asOf, "live quotes of 2026-12-28T15:00:00Z");
+  assert.equal(data.movers.largeCompanies.asOf, "close of 2026-12-24");
+  // The default answer does not read or name them.
+  requests = [];
+  ({ data } = await call("get_global_markets_overview", {}));
+  assert.equal("movers" in data, false);
+  assert.equal(requests.some(path => path.includes("market-radar")), false);
+});

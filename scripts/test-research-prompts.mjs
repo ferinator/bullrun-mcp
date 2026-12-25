@@ -72,3 +72,19 @@ test("saved shortlist briefing references available account tools and does not s
     assert.match(text, /do not pretend an empty response means/);
   });
 });
+
+test("no prompt sends the assistant to a tool that is not listed", async () => {
+  await withClient(async client => {
+    const tools = new Set((await client.listTools()).tools.map(tool => tool.name));
+    for (const prompt of (await client.listPrompts()).prompts) {
+      const args = Object.fromEntries((prompt.arguments ?? []).filter(argument => argument.required).map(argument => [argument.name, "x"]));
+      const text = body(await client.getPrompt({ name: prompt.name, arguments: args }));
+      for (const name of text.match(/\b(?:analyze|compare|create|get|list|query|save|screen|search|simulate)_[a-z_]+\b/g) ?? []) {
+        assert.ok(tools.has(name), `${prompt.name} names ${name}`);
+      }
+    }
+    const { inputSchema } = (await client.listTools()).tools.find(tool => tool.name === "screen_risk_board");
+    const briefing = body(await client.getPrompt({ name: "market_briefing", arguments: {} }));
+    for (const [, field] of briefing.matchAll(/(\w+)=\d+/g)) assert.ok(inputSchema.properties[field], field);
+  });
+});

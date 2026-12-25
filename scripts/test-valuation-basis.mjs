@@ -21,6 +21,15 @@ const VALUATIONS = {
   OLD: { ticker: "OLD", tradeDate: "2026-10-19", marketCap: 2e9, peRatio: 9, dividendYield: null, annualDividendPerShare: null },
 };
 
+const PE_HISTORY = {
+  // Daily since 2016.
+  AAA: { ticker: "AAA", from: "2016-05-10", to: "2026-11-20", days: 2650, daysWithoutPe: 23, current: 12.5, belowCurrentPct: 18.4, lowest: 9.91,
+    lowerQuarter: 14, median: 17.2, upperQuarter: 22.05, highest: 42.7, years: [{ year: 2025, days: 250, median: 16.4 }, { year: 2026, days: 220, median: 13.1 }] },
+  // A few snapshots of the last half year.
+  BMW: { ticker: "BMW", from: "2026-05-16", to: "2026-11-20", days: 101, daysWithoutPe: 0, current: 5.1066, belowCurrentPct: 2, lowest: 5.05,
+    lowerQuarter: 5.4, median: 5.6, upperQuarter: 6, highest: 6.9, years: [{ year: 2026, days: 101, median: 5.6 }] },
+};
+
 let upstream;
 
 function respond(url) {
@@ -32,6 +41,7 @@ function respond(url) {
     currency: "EUR", sector: "Consumer Cyclical", industry: "Auto Manufacturers", country: "Germany", isin: null,
     primaryTicker: null, quoteType: "EQUITY" };
   if (parts[2] === "stocks" && parts[4] === "profile") return { ticker, longBusinessSummary: "Makes cars.", website: null };
+  if (parts[2] === "valuations" && parts[4] === "pe-history") return PE_HISTORY[ticker] ?? { ticker, from: null, to: null, days: 0, daysWithoutPe: 4, years: [] };
   if (parts[2] === "valuations") return [VALUATIONS[ticker]];
   if (parts[2] === "prices") return [{ ticker, tradeDate: "2026-11-20", closePrice: 53.46, openPrice: 54.1,
     highPrice: 54.4, lowPrice: 53.2, volume: 1250000 }];
@@ -106,4 +116,17 @@ test("compare_stocks carries the basis next to asOfDate", async () => {
   assert.equal("snapshotDate" in rows.AAA, false);
   assert.equal("basis" in rows.OLD, false);
   assert.match(data.methodology.multiples, /latest close/);
+});
+
+test("today's P/E is set against the company's own past, and a short past says so", async () => {
+  const metrics = (ticker) => call("getStockMetrics", "registerGetStockMetrics", "get_stock_metrics", { ticker });
+  const long = await metrics("AAA");
+  assert.deepEqual(long.peHistory, { since: "2016-05-10", until: "2026-11-20", days: 2650, daysWithoutPe: 23, lowest: 9.91, lowerQuarter: 14, median: 17.2,
+    upperQuarter: 22.05, highest: 42.7, daysBelowTodaysPePct: 18.4, medianByYear: { 2025: 16.4, 2026: 13.1 } });
+  assert.doesNotMatch(long.warnings.join(" "), /P\/E history/);
+  const short = await metrics("BMW");
+  assert.equal(short.peHistory.median, 5.6);
+  assert.equal("daysBelowTodaysPePct" in short.peHistory, false);
+  assert.match(short.warnings.join(" "), /P\/E history of BMW is short: 101 days since 2026-05-16/);
+  assert.equal((await metrics("OLD")).peHistory, null);
 });

@@ -26,7 +26,7 @@ const awayOnly = [
   row({ ticker: "AWAY", company: "Away Holdings plc", exchange: "LSE", currency: "GBX", country: "Ireland", isin: "IE000AWAY001" }),
 ];
 
-// The API's own order for "Ford" and "Nestle", which starts with the closest match.
+// The API's own order, by match and size. It cannot tell which listing is at home.
 const ford = [
   row({ ticker: "F", company: "Ford Motor Company", exchange: "NYSE", currency: "USD", country: "United States", isin: "US3453708600" }),
   row({ ticker: "FO9A", company: "Ford Otomotiv Sanayi A.S", exchange: "F", currency: "EUR", country: "Turkey", isin: null }),
@@ -34,9 +34,9 @@ const ford = [
   row({ ticker: "3686.HK", company: "Clifford Modern Living Holdings Ltd", exchange: "HK", currency: "HKD", country: "China", isin: null }),
 ];
 const nestle = [
-  row({ ticker: "NESTLEIND.NS", company: "Nestle India Ltd.", exchange: "NSE", currency: "INR", country: "India", isin: "INE239A01024" }),
   row({ ticker: "NESM", company: "Nestl\u00e9 S.A", exchange: "F", currency: "EUR", country: "Switzerland", isin: "US6410694060" }),
   row({ ticker: "NESN", company: "Nestle S.A.", exchange: "SW", currency: "CHF", country: "Switzerland", isin: "CH0038863350" }),
+  row({ ticker: "NESTLEIND.NS", company: "Nestle India Ltd.", exchange: "NSE", currency: "INR", country: "India", isin: "INE239A01024" }),
 ];
 // The home share is a line of the New York page here: the page holds the data and stays first.
 const novo = [
@@ -46,7 +46,16 @@ const novo = [
 const sap = row({ ticker: "SAP", company: "Sap SE", exchange: "NYSE", currency: "USD", country: "Germany", isin: "US8030542042" });
 const sapiens = row({ ticker: "SPNS", company: "Sapiens International", exchange: "NASDAQ", currency: "USD", country: "Israel", isin: null });
 const dormant = row({ ticker: "0NW4", company: "SAP SE", exchange: "LSE", currency: "EUR", country: "Germany", isin: "DE0007164600", lifecycleStatus: "DORMANT" });
-const byTerm = { Sanhua: sanhua, "Away Holdings": awayOnly, Ford: ford, Nestle: nestle, "Nestl\u00e9": nestle, "Novo Nordisk": novo,
+const delta = [
+  row({ ticker: "DAL", company: "Delta Air Lines Inc", exchange: "NYSE", currency: "USD", country: "United States", isin: "US2473617023" }),
+  row({ ticker: "DELTA", company: "Delta Technologies Nyrt", exchange: "BUD", currency: "HUF", country: "Hungary", isin: "HU0000094000" }),
+  row({ ticker: "DELTACORP.NS", company: "Delta Corp Ltd.", exchange: "NSE", currency: "INR", country: "India", isin: "INE124G01033" }),
+];
+const meta = [
+  row({ ticker: "META", company: "Meta Platforms Inc", exchange: "NASDAQ", currency: "USD", country: "United States", isin: "US30303M1027" }),
+  row({ ticker: "WOLF.DE", company: "Meta Wolf AG", exchange: "XETRA", currency: "EUR", country: "Germany", isin: null }),
+];
+const byTerm = { Delta: delta, DELTA: delta, Meta: meta, Sanhua: sanhua, "Away Holdings": awayOnly, Ford: ford, Nestle: nestle, "Nestl\u00e9": nestle, "Novo Nordisk": novo,
   "SAP SE": [sap, sapiens], "BRK.B": [], "BRK-B": [row({ ticker: "BRK-B", company: "Berkshire Hathaway Inc - Class B", exchange: "NYSE", currency: "USD", country: "United States", isin: "US0846707026" })] };
 
 before(async () => {
@@ -116,8 +125,7 @@ test("a Frankfurt line ranks after its Hong Kong H share, and the A share keeps 
   const result = await search({ query: "Sanhua" });
   assert.equal(result.status, "ambiguous");
   assert.equal(result.resolvedTicker, null, "a name search never resolves");
-  // Without the home-venue rule the exact-name Frankfurt row would come first.
-  assert.deepEqual(result.candidates.map(row => row.ticker), ["2050.HK", "002050.SZ", "I19"]);
+  assert.deepEqual(result.candidates.map(row => row.ticker), ["002050.SZ", "2050.HK", "I19"]);
   assert.deepEqual(result.candidates.map(row => row.match), ["name_or_symbol_search", "name_or_symbol_search", "exact_company_name"]);
 });
 
@@ -132,7 +140,20 @@ test("the closest match leads, not the first ticker of the alphabet", async () =
   assert.deepEqual(result.candidates.map(row => row.ticker), ["F", "FO9A"]);
 });
 
-test("a company whose whole name is the query leads, from its home market, accents or not", async () => {
+test("a word that is a small company's ticker does not hide the large company of that name", async () => {
+  const word = await search({ query: "Delta" });
+  assert.equal(word.status, "ambiguous");
+  assert.equal(word.resolvedTicker, null);
+  assert.deepEqual(word.candidates.map(row => row.ticker), ["DAL", "DELTA", "DELTACORP.NS"]);
+  assert.equal(word.candidates[1].match, "exact_native_ticker");
+  assert.ok(word.warnings.some(text => /DELTA is the ticker of Delta Technologies Nyrt/.test(text)));
+  const ticker = await search({ query: "DELTA" });
+  assert.equal(ticker.resolvedTicker, "DELTA");
+  assert.deepEqual(ticker.candidates.map(row => row.ticker), ["DELTA"]);
+  assert.equal((await search({ query: "Meta" })).resolvedTicker, "META");
+});
+
+test("the share leads its receipt, from its home market, accents or not", async () => {
   for (const query of ["Nestle", "Nestl\u00e9"]) {
     const result = await search({ query });
     assert.deepEqual(result.candidates.map(row => row.ticker), ["NESN", "NESM", "NESTLEIND.NS"], query);

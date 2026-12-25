@@ -60,7 +60,7 @@ import { registerGetStockEtfHolders } from "./tools/getStockEtfHolders.js";
 import { registerAnalyzeBasket } from "./tools/analyzeBasket.js";
 import { instrumentMcpTools } from "./usage/invocations.js";
 import { boundMarketplaceResults } from "./gateway/mcprush.js";
-import { SERVER_VERSION } from "./version.js";
+import { SERVER_IDENTITY } from "./identity.js";
 import { registerResearchShortlist } from "./tools/researchShortlist.js";
 
 /**
@@ -114,7 +114,7 @@ function instructionsFor(options: McpServerOptions): string {
 
 /**
  * What every registration gets. The Claude directory reads a tool's display name from
- * annotations.title, not the top-level title; filter tools refuse arguments they do not have.
+ * annotations.title, not the top-level title; a tool refuses arguments it does not have.
  */
 function completeRegistrations(server: McpServer): void {
   type RegisterTool = (name: string, config: Record<string, unknown>, callback: unknown) => unknown;
@@ -171,7 +171,7 @@ export function closeInputObjects(schema: unknown, top = true): unknown {
  * leaves plain objects open. Session clients (Claude and ChatGPT connectors, SDK
  * clients) list tools through this server, and they saw closed objects while the
  * catalog was on Zod 3. So its tools/list replies close them again, as sdkV2.ts
- * does for the current SDK: unknown keys are stripped either way, and strict
+ * does for the current SDK: unknown keys are refused either way, and strict
  * tool-calling clients expect closed objects. Merged tools are left out here too.
  */
 function closeListedInputObjects(server: McpServer): McpServer {
@@ -201,7 +201,7 @@ export function createMcpServer(
 ): McpServer {
   const options = { ...requested, researchOnly: requested.researchOnly || requested.marketplace };
   const server = buildServer(
-    { name: "bullrun-mcp", version: SERVER_VERSION },
+    SERVER_IDENTITY,
     {
       instructions: instructionsFor(options),
       maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
-import { fractionToPct, toolResult } from "./etfData.js";
+import { fractionToPct, sizeBasisWarnings, sizeSource, toolResult, type EtfUsdSize } from "./etfData.js";
 import { exchangeMatches } from "./stockDiscoveryData.js";
 
 /** A venue listing from /api/etfs, enough to name the line to buy. */
@@ -18,7 +18,7 @@ interface VenueListing {
 const VENUE_ALIASES: Record<string, string> = { SIX: "SW", "SIX SWISS EXCHANGE": "SW", XSWX: "SW", XETR: "XETRA", XLON: "LSE" };
 
 /** GET /api/etfs/index/{indexKey} — one row per FUND, not per venue listing. */
-interface IndexFund {
+interface IndexFund extends EtfUsdSize {
   fundIsin?: string | null;
   ticker: string;
   fundName?: string | null;
@@ -28,6 +28,7 @@ interface IndexFund {
   /** Fraction, not percent: 0.0007 means 0.07%. Null when the vendor publishes no fee. */
   expenseRatio?: number | null;
   distributionPolicy?: string | null;
+  currencyHedged?: boolean;
   totalAssets?: number | null;
   listingCount: number;
   venues: string[];
@@ -136,6 +137,9 @@ export function registerGetEtfIndexGroup(server: McpServer): void {
         }
 
         let funds = group.funds ?? [];
+        // A hedged class charges for the hedge too, so it does not belong in the spread between like funds.
+        const hedged = funds.filter((fund) => fund.currencyHedged);
+        const plainFees = funds.filter((fund) => !fund.currencyHedged).flatMap((fund) => fund.expenseRatio ?? []);
         if (args.distributionPolicy) {
           funds = funds.filter((fund) => fund.distributionPolicy === args.distributionPolicy);
         }
@@ -165,6 +169,9 @@ export function registerGetEtfIndexGroup(server: McpServer): void {
           currency: fund.currency ?? null,
           expenseRatioPct: fractionToPct(fund.expenseRatio),
           distributionPolicy: fund.distributionPolicy ?? null,
+          ...(fund.currencyHedged === undefined ? {} : { currencyHedged: fund.currencyHedged }),
+          totalAssetsUsd: fund.totalAssetsUsd ?? null,
+          ...sizeSource(fund),
           totalAssets: fund.totalAssets ?? null,
           listingCount: fund.listingCount,
           venues: fund.venues ?? [],
@@ -179,6 +186,11 @@ export function registerGetEtfIndexGroup(server: McpServer): void {
             `${group.fundsWithoutFee} of ${group.fundCount} funds tracking ${indexKey} publish no expense ratio; they are listed after the priced funds and cannot be ranked on cost.`,
           );
         }
+        if (hedged.length) {
+          warnings.push(`${hedged.length} of the ${group.fundCount} funds are currency-hedged (currencyHedged) and pay for the hedge as well; compare fees within each kind.`);
+        }
+        warnings.push("Compare sizes in totalAssetsUsd; null means the size is not known. totalAssets is the stored figure in the fund's own currency, which is not named.",
+          ...sizeBasisWarnings(results));
         if (args.scope === "all") {
           warnings.push("scope=all includes US-domiciled trackers. They are usually cheaper on paper but a European retail investor generally cannot buy them.");
         }
@@ -200,6 +212,10 @@ export function registerGetEtfIndexGroup(server: McpServer): void {
             fundsWithoutFee: group.fundsWithoutFee,
             cheapestFeePct: fractionToPct(group.cheapestFee),
             dearestFeePct: fractionToPct(group.dearestFee),
+            ...(hedged.length ? {
+              currencyHedgedFunds: hedged.length,
+              dearestFeePctWithoutHedged: fractionToPct(plainFees.length ? Math.max(...plainFees) : null),
+            } : {}),
             fundsAfterFilters: funds.length,
             venueFilter: exchange || currency ? { exchange, currency } : null,
             returned: results.length,

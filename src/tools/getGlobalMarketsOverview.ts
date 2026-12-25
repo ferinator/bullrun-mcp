@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunGet } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
-import { safe } from "./stockIdentity.js";
+import { failureText, safe, settle } from "./stockIdentity.js";
+import { roundMetric } from "./etfAnalytics.js";
 import { toolResult } from "./etfData.js";
 import {
   fetchOverview,
@@ -15,12 +16,62 @@ import {
 } from "./marketsData.js";
 
 const SECTIONS = [
-  "headline", "indices", "rates", "yields", "currencies", "commodities", "calendar", "news", "us_housing",
+  "headline", "indices", "rates", "yields", "currencies", "commodities", "calendar", "news", "us_housing", "movers",
 ] as const;
 type Section = (typeof SECTIONS)[number];
 const DEFAULT_SECTIONS: Section[] = ["headline", "indices", "rates", "yields", "currencies", "commodities", "calendar"];
 
 interface LiveQuote { symbol: string; name: string; price: number | null; changePct: number | null; asOf: string | null }
+
+interface RadarMove {
+  ticker: string;
+  company: string;
+  exchange: string;
+  sector?: string | null;
+  changePct: number;
+  relativeVolume: number | null;
+  marketCapUsd?: number | null;
+}
+
+/** GET /api/home/market-radar: the stock moves of the last finished session, or of a running one. */
+interface MarketRadar {
+  tradeDate: string | null;
+  quoteAsOf: string | null;
+  volumeAsOf: string | null;
+  moves: RadarMove[];
+  unusualVolume: RadarMove[];
+  sectors: Array<{ sector: string; changePct: number; previousChangePct: number | null; stocks: number }>;
+  largeMoves?: RadarMove[];
+}
+
+function moversSection(radar: MarketRadar): Record<string, unknown> {
+  const row = (m: RadarMove) => ({
+    ticker: m.ticker,
+    company: m.company,
+    exchange: m.exchange,
+    ...(m.sector ? { sector: m.sector } : {}),
+    changePct: roundMetric(m.changePct, 2),
+    ...(m.marketCapUsd != null ? { marketCapUsd: Math.round(m.marketCapUsd) } : {}),
+    ...(m.relativeVolume != null ? { timesUsualVolume: roundMetric(m.relativeVolume, 1) } : {}),
+  });
+  const risesAndFalls = (moves: RadarMove[]) => ({
+    rises: moves.filter((m) => m.changePct > 0).sort((a, b) => b.changePct - a.changePct).map(row),
+    falls: moves.filter((m) => m.changePct < 0).sort((a, b) => a.changePct - b.changePct).map(row),
+  });
+  const close = `close of ${radar.tradeDate}`;
+  return {
+    session: radar.tradeDate,
+    ...(radar.largeMoves ? { largeCompanies: { asOf: close, ...risesAndFalls(radar.largeMoves) } } : {}),
+    anySize: { asOf: radar.quoteAsOf ? `live quotes of ${radar.quoteAsOf}` : close, ...risesAndFalls(radar.moves) },
+    unusualVolume: { asOf: radar.volumeAsOf ? `live quotes of ${radar.volumeAsOf}` : close, stocks: radar.unusualVolume.map(row) },
+    sectors: radar.sectors.map((s) => ({
+      sector: s.sector,
+      averageChangePct: roundMetric(s.changePct, 2),
+      sessionBeforePct: roundMetric(s.previousChangePct, 2),
+      stocks: s.stocks,
+    })),
+  };
+}
 
 /** The 7-point sparkline is the last seven daily closes; report its range rather than the raw array. */
 function trendSummary(trend: number[] | undefined): Record<string, number> | null {
@@ -39,7 +90,7 @@ function trendSummary(trend: number[] | undefined): Record<string, number> | nul
 
 const inputSchema = {
   sections: z.array(z.enum(SECTIONS)).min(1).optional()
-    .describe("Sections to return. headline = global GDP/inflation/debt, oil, gold, the broad dollar index, US 10Y, 2s10s curve, VIX, EUR/USD, Bitcoin, policy-rate average, OECD unemployment, US jobless claims; indices = 19 world equity indices (live intraday level when a market is open); rates = six major central-bank policy rates + upcoming rate decisions; yields = 16 sovereign 10Y yields; currencies = 20 FX pairs; commodities = Brent, WTI, natural gas, gold, copper; calendar = upcoming high-impact economic releases; news = market headlines; us_housing = US housing-market balance (months' supply, inventory, price cuts). Default: everything except news and us_housing."),
+    .describe("Sections to return. headline = global GDP/inflation/debt, oil, gold, the broad dollar index, US 10Y, 2s10s curve, VIX, EUR/USD, Bitcoin, policy-rate average, OECD unemployment, US jobless claims; indices = 19 world equity indices (live intraday level when a market is open); rates = six major central-bank policy rates + upcoming rate decisions; yields = 16 sovereign 10Y yields; currencies = 20 FX pairs; commodities = Brent, WTI, natural gas, gold, copper; calendar = upcoming high-impact economic releases; news = market headlines; us_housing = US housing-market balance (months' supply, inventory, price cuts); movers = which stocks rose and fell most in the last session, among companies above $10bn and among all sizes, with unusual volume and sector averages. Default: everything except news, us_housing and movers."),
   newsLimit: z.number().int().min(1).max(50).default(8)
     .describe("Headlines to return when the news section is requested."),
 };
@@ -68,7 +119,7 @@ export function registerGetGlobalMarketsOverview(server: McpServer): void {
       title: "Get global markets overview",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Bullrun's Global Markets dashboard in one call: world equity indices (S&P 500, Nasdaq-100, MSCI World, DAX, FTSE 100, Nikkei, Hang Seng, Nifty...), central-bank policy rates and next rate decisions (Fed, ECB, BoE, BoJ, SNB, BoC), 16 sovereign 10-year yields, 20 FX pairs, oil/gas/gold/copper, headline macro tiles (global GDP growth, inflation, debt/GDP, VIX, the broad dollar index, 2s10s curve, US jobless claims), the upcoming economic calendar, market news and the US housing balance. Each row carries a historyCode for get_macro_history. Use for \"how are markets doing today\", \"what's the macro backdrop\", \"where are rates/yields\", \"what's on the calendar this week\" or a morning briefing. Daily closes, with live intraday index levels while markets are open. Read-only.",
+        "Bullrun's Global Markets dashboard in one call: world equity indices (S&P 500, Nasdaq-100, MSCI World, DAX, FTSE 100, Nikkei, Hang Seng, Nifty...), central-bank policy rates and next rate decisions (Fed, ECB, BoE, BoJ, SNB, BoC), 16 sovereign 10-year yields, 20 FX pairs, oil/gas/gold/copper, headline macro tiles (global GDP growth, inflation, debt/GDP, VIX, the broad dollar index, 2s10s curve, US jobless claims), the upcoming economic calendar, market news, the US housing balance and the stocks that moved most in the last session. Each row carries a historyCode for get_macro_history. Use for \"how are markets doing today\", \"what's the macro backdrop\", \"where are rates/yields\", \"what's on the calendar this week\", a morning briefing, or \"which stocks moved today\" with sections [\"movers\"]. Daily closes, with live intraday index levels while markets are open. Read-only.",
       inputSchema,
     },
     async (args) => {
@@ -76,10 +127,11 @@ export function registerGetGlobalMarketsOverview(server: McpServer): void {
         requirePublicScope("read:market");
         const sections = new Set<Section>(args.sections?.length ? args.sections : DEFAULT_SECTIONS);
         const wantsMoreNews = sections.has("news") && args.newsLimit > 8;
-        const [overview, quotes, moreNews] = await Promise.all([
+        const [overview, quotes, moreNews, radar] = await Promise.all([
           fetchOverview(),
           sections.has("indices") ? safe(bullrunGet<LiveQuote[]>("/api/markets/quotes")) : Promise.resolve(null),
           wantsMoreNews ? safe(bullrunGet<NewsItem[]>("/api/markets/news", { limit: args.newsLimit })) : Promise.resolve(null),
+          sections.has("movers") ? settle(bullrunGet<MarketRadar>("/api/home/market-radar")) : Promise.resolve(null),
         ]);
         const out: Record<string, unknown> = {};
         const warnings: string[] = [];
@@ -172,6 +224,14 @@ export function registerGetGlobalMarketsOverview(server: McpServer): void {
         if (sections.has("news")) {
           const items = (moreNews && moreNews.length ? moreNews : overview.news ?? []).slice(0, args.newsLimit);
           out.news = items.map((n) => ({ headline: n.headline, source: n.source, minutesAgo: n.minutesAgo, url: n.url }));
+        }
+
+        if (radar?.data?.tradeDate) {
+          out.movers = moversSection(radar.data);
+          warnings.push(`movers covers the exchanges that traded on ${radar.data.tradeDate}; each change is from that exchange's session before. largeCompanies are worth 10 billion US dollars or more. anySize needs only 2 million dollars traded and is mostly very small companies. No reason for a move is stored here; get_company_news may name one.`);
+        } else if (radar) {
+          out.movers = null;
+          warnings.push(radar.failure ? failureText("The movers", radar.failure) : "The movers have not been worked out yet. Retry in a minute.");
         }
 
         if (sections.has("us_housing")) {

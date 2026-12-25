@@ -2,8 +2,9 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { requirePublicScope } from "../auth/scopes.js";
 import { tidy } from "./stockIdentity.js";
-import { runStockScreen, storedCountry, storedSector, unknownFilterWarnings } from "./stockScreen.js";
-import { strictRule } from "./strictInput.js";
+import { runStockScreen, storedCountry, storedSector, unknownFilterWarnings, type StockScreen } from "./stockScreen.js";
+import { runThemeScreen, shownEvidence, themeCriteria, themeInput, themeWarnings } from "./stockThemes.js";
+import { strictItem } from "./strictInput.js";
 import { listStockScreenPresets, runStockScreenPreset, STOCK_SCREEN_PRESETS, STOCK_SCREEN_PRESET_KEYS } from "./screenStockPresets.js";
 
 /**
@@ -209,6 +210,7 @@ const inputSchema = {
     .describe("Country to filter by, e.g. \"United States\" (or USA), \"Germany\". Omit for all countries."),
   countries: z.array(z.string()).optional()
     .describe("Countries to include. Use this for multi-country screens; it overrides country when provided."),
+  ...themeInput,
   lookbackMode: z.enum(["annual", "quarterly"]).optional()
     .describe("Whether rule evaluation uses annual or quarterly reporting periods. Default annual; presets require annual."),
   lookback: z.number().int().min(1).max(40).optional()
@@ -217,7 +219,7 @@ const inputSchema = {
     .describe("Deprecated alias for lookbackMode; kept for compatibility."),
   periods: z.number().int().min(1).max(40).optional()
     .describe("Deprecated alias for lookback; kept for compatibility."),
-  rules: z.array(strictRule({
+  rules: z.array(strictItem("A rule", {
     metric: z.enum(SCREENING_METRICS)
       .describe("Metric to filter on. Pct metrics are percentage points (15 = 15%); multiples and ratios are plain numbers. Profitability: margins, returnOnEquityPct, returnOnCapitalPct (ROIC). Balance sheet: debtToEquity, netDebtToEbitda, currentRatio, interestCoverage. Valuation: priceToBook, priceToSales, evToEbitda, fcfYieldPct, pegRatio. Price: return1yPct, pctBelow52wHigh, volatility1yPct. riskScore is Bullrun's 0-100 composite, higher = more strain."),
     operator: z.enum(FILTER_OPERATORS).default(">=")
@@ -253,14 +255,16 @@ export function registerScreenStocks(server: McpServer): void {
       title: "Screen stocks",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Screen the global Bullrun stock universe with the app rule engine using custom rules on 61 metrics (growth, margins, ROE and ROIC, debt, valuation multiples, free-cash-flow yield, price performance, volatility, risk score) or named presets: profitable value, dividend income, growth and cash flow, cash generators, dividend growth. action=list_presets discloses exact thresholds, units, annual lookback and sorting without any backend request. action=run (default) executes one preset or custom rules; running uses the API's metered screening budget. Custom screens support sector/industry/country, listing controls, annual/quarterly lookback, AND/OR rule groups and money units. Money rules and sorting are in US dollars; each row returns marketCapUsd beside the company's own amounts and their currencies. totalMatches counts every match, not only the rows returned. Presets are mechanical starting points, not recommendations or famous-investor strategies. Read-only.",
+        "Screen the global Bullrun stock universe with the app rule engine using custom rules on 61 metrics (growth, margins, ROE and ROIC, debt, valuation multiples, free-cash-flow yield, price performance, volatility, risk score) or named presets: profitable value, dividend income, growth and cash flow, cash generators, dividend growth. action=list_presets discloses exact thresholds, units, annual lookback and sorting without any backend request. action=run (default) executes one preset or custom rules; running uses the API's metered screening budget. theme finds defense or nuclear energy companies across all industries, with role, buyer country and source for each. Custom screens support sector/industry/country, listing controls, annual/quarterly lookback, AND/OR rule groups and money units. Money rules and sorting are in US dollars; each row returns marketCapUsd beside the company's own amounts and their currencies. totalMatches counts every match, not only the rows returned. Presets are mechanical starting points, not recommendations or famous-investor strategies. Read-only.",
       inputSchema,
     },
     async (args) => {
       try {
         requirePublicScope("read:market");
         if (args.action === "list_presets") return listStockScreenPresets();
+        const criteria = themeCriteria(args);
         if (args.preset) {
+          if (criteria) throw new Error("Named presets have no theme. Use action=list_presets to copy a preset's rules, and add them to a theme screen.");
           const preset = STOCK_SCREEN_PRESETS[args.preset];
           if (args.rules !== undefined || args.minMarketCap != null) {
             throw new Error("Choose a preset or custom rules/minMarketCap, not both. Use action=list_presets to copy and edit a preset's disclosed rules.");
@@ -317,12 +321,11 @@ export function registerScreenStocks(server: McpServer): void {
           includeSecondary: args.includeSecondary ?? false,
         };
 
-        const screen = await runStockScreen<ScreenerResult>(filter, {
-          includeInactive: String(args.includeInactive ?? false),
-          limit: String(args.limit ?? 25),
-          sortBy,
-          order: args.order ?? "desc",
-        }, SCREENER_TIMEOUT_MS);
+        const ranking = { limit: String(args.limit ?? 25), sortBy, order: args.order ?? "desc" };
+        const themed = criteria && await runThemeScreen<ScreenerResult>(criteria, filter, ranking, SCREENER_TIMEOUT_MS);
+        const screen: StockScreen<ScreenerResult> = themed
+          ? { rows: themed.rows, matchCount: themed.matchCount, candidateCount: themed.coverage.scannedIssuers, candidateLimitReached: false, inUsd: themed.inUsd }
+          : await runStockScreen<ScreenerResult>(filter, { includeInactive: String(args.includeInactive ?? false), ...ranking }, SCREENER_TIMEOUT_MS);
 
         const results: ProjectedRow[] = screen.rows.map((r) => ({
           ticker: r.ticker,
@@ -361,13 +364,15 @@ export function registerScreenStocks(server: McpServer): void {
           latestDividendsPerShare: tidy(r.latestDividendsPerShare),
           dividendGrowthPct: pctGrowth(r.dividendsPerShareSeries),
           ...metricsOf(screen.metrics?.[r.ticker]),
+          ...(themed ? shownEvidence(themed.evidence.get(r.ticker) ?? []) : {}),
         }));
 
         const filteredCountries = countries ?? (country ? [country] : []);
         const warnings: string[] = [
           ...(screen.inUsd ? [] : ["This answer compared money amounts in each company's own currency, so amounts of companies from different countries are not comparable and the order mixes currencies."]),
-          ...(screen.candidateLimitReached ? [`More companies passed the sector, industry and country filters than one screen evaluates. The rules ran on the ${screen.candidateCount} largest by market cap in US dollars; smaller companies were not checked. Add a country, sector or industry to reach them.`] : []),
-          ...(results.length ? [] : ["No company matched. A company with no stored value for a rule's metric cannot match that rule."]),
+          ...(screen.candidateLimitReached ? [`More companies passed the sector, industry and country filters than one screen evaluates. The rules ran on the ${screen.candidateCount} largest by market cap in US dollars, below your market cap limit if you set one; smaller companies were not checked. Add a country, sector, industry or a lower market cap limit to reach them.`] : []),
+          ...(criteria && themed ? themeWarnings(criteria, themed.coverage, screen.matchCount ?? 0, [...themed.evidence.values()].flat()) : []),
+          ...(results.length || themed && !rules.length ? [] : ["No company matched. A company with no stored value for a rule's metric cannot match that rule."]),
           ...(results.length ? [] : await unknownFilterWarnings({ sector, industry: args.industry, countries: filteredCountries })),
         ];
 
@@ -377,6 +382,7 @@ export function registerScreenStocks(server: McpServer): void {
             industry: args.industry ?? null,
             country: country ?? null,
             countries: countries ?? null,
+            ...(criteria ?? {}),
             lookbackMode,
             lookback,
             rules,
@@ -387,7 +393,9 @@ export function registerScreenStocks(server: McpServer): void {
           },
           totalMatches: screen.matchCount,
           returned: results.length,
-          coverage: { companiesEvaluated: screen.candidateCount, evaluationLimitReached: screen.candidateLimitReached },
+          coverage: themed
+            ? { companiesChecked: themed.coverage.scannedIssuers, checkedOn: themed.coverage.scannedOn, withoutSources: themed.coverage.withoutSources, completeAwardCoverage: themed.coverage.completeAwardCoverage }
+            : { companiesEvaluated: screen.candidateCount, evaluationLimitReached: screen.candidateLimitReached },
           amounts: screen.inUsd
             ? "Rules and sorting use US dollars at the latest stored exchange rates. marketCap is in quoteCurrency (GBX is pence); latest* amounts are in reportingCurrency, and reportingToUsd converts them. A null marketCapUsd means Bullrun has no exchange rate for that currency."
             : "marketCap is in the listing's own currency and latest* amounts in the company's reporting currency.",

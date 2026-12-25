@@ -52,21 +52,12 @@ const byIsin = (row: DiscoveryStock) => row.isin?.trim().toUpperCase() || null;
 const byIssuerOfPrimary = (row: DiscoveryStock) => row.primaryTicker ? null : issuerName(row.company);
 
 /**
- * The API's order, which ranks by how closely each listing matches (ticker, whole name, start of
- * name, elsewhere) and is kept: sorting by ticker instead put Ford Motor 15th of 41 for "Ford".
- * Only companies whose whole name is the query, legal form aside, move up: "Nestle" is Nestlé
- * S.A. before Nestle India. Primary listings lead within each part.
+ * The API's order is kept: it ranks by how well the name matches times the company's size, so "Roche"
+ * is Roche Holding before Roche Bobois. Moving names that equal the query up again would put Delta
+ * Corp of India before Delta Air Lines. Only the listings of one company are put in home order.
  */
-function rankByName(rows: DiscoveryStock[], query: string): DiscoveryStock[] {
-  const wanted = issuerName(query);
-  const place = (row: DiscoveryStock) => sameText(row.company, query) ? 0
-    : wanted != null && issuerName(row.company) === wanted ? 1 : 2;
-  const ordered = rows.map((row, index) => ({ row, index, place: place(row) }))
-    .sort((a, b) => a.place - b.place
-      || (a.place < 2 ? Number(Boolean(a.row.primaryTicker)) - Number(Boolean(b.row.primaryTicker)) : 0)
-      || a.index - b.index)
-    .map(entry => entry.row);
-  return homeVenueFirst(homeVenueFirst(ordered, byIssuerOfPrimary), byIsin);
+function homeOrder(rows: DiscoveryStock[]): DiscoveryStock[] {
+  return homeVenueFirst(homeVenueFirst(rows, byIssuerOfPrimary), byIsin);
 }
 
 export function registerSearchStocks(server: McpServer): void {
@@ -147,12 +138,15 @@ export function registerSearchStocks(server: McpServer): void {
       // Provider company labels vary by venue ("HARMONIC DRIVE" versus
       // "Harmonic Drive Systems Inc."). An exact name is a ranking hint, not
       // evidence that other returned listings are unrelated or unavailable.
-      const candidates: DiscoveryStock[] = exact.length ? exact : unique;
+      // "Delta" is a Hungarian ticker and an airline. Written like a word, not in capitals, it means the
+      // ticker only if the API, which weighs in the size of the companies of that name, puts it first.
+      const nameToo = !isin && exact.length === 1 && /[a-z]/.test(query) && !sameText(unique[0].ticker, exact[0].ticker);
+      const candidates: DiscoveryStock[] = exact.length && !nameToo ? exact : unique;
       const truncatedScan = searches.some(entry => entry.mayBeTruncated);
-      const ranked = rankByName(candidates, query);
+      const ranked = homeOrder(candidates);
       // A single fuzzy, name or suffix suggestion is still a suggestion. Only a
       // unique exact native ticker/ISIN can establish an unambiguous listing.
-      const resolved = exact.length === 1 && !usedSuffix && (!isin || !truncatedScan)
+      const resolved = exact.length === 1 && !nameToo && !usedSuffix && (!isin || !truncatedScan)
         && !["RENAMED", "DELISTED", "OUT_OF_SCOPE"].includes(exact[0].lifecycleStatus?.toUpperCase() ?? "") ? exact[0].ticker : null;
       return toolResult({
         query: args.query, normalizedQuery: query, retrievedAt: new Date().toISOString(),
@@ -165,13 +159,14 @@ export function registerSearchStocks(server: McpServer): void {
           quoteType: args.quoteType, includeSecondary: args.includeSecondary, includeInactive: args.includeInactive },
         coverage: { searches, mayBeTruncated: truncatedScan || ranked.length > args.limit, completeUniverse: false },
         methodology: { suffix: usedSuffix ? { input: upper, root: suffix?.root, compatibleVenues: suffix?.venues } : null,
-          resolution: "Only one exact native ticker or one exact ISIN listing is resolved. Name and suffixed-symbol alternatives require confirmation of the intended listing; multiple venues/share classes remain alternatives.",
-          ordering: "Companies whose whole name is the query first, then by how closely the ticker or name matches (start of the name before a word inside it). Among listings that share an ISIN, the one on the issuer's home market comes first (Hong Kong counts as home for mainland Chinese issuers); other rows keep their place.",
+          resolution: "Only one exact native ticker or one exact ISIN listing is resolved, and a word that is also a small company's ticker is not. Name and suffixed-symbol alternatives require confirmation of the intended listing; multiple venues/share classes remain alternatives.",
+          ordering: "An exact ticker or ISIN first, unless a company of that name is far larger. Then by market cap, weighted by the match: a name that begins with the searched word, then one that contains it, then one that only starts that way. Among listings that share an ISIN, the one on the issuer's home market comes first (Hong Kong counts as home for mainland Chinese issuers); other rows keep their place.",
           classification: "Null quoteType is an unclassified equity in the backend, not proof of equity classification. Missing identifiers and lifecycle fields are unknown." },
         warnings: [
           ...(retiredLine ? [`${upper} belongs to ${retiredLine.company}, but the listing stored with it (${retiredLine.ticker}) is no longer active. ${ranked.length ? "The candidates are the same company's active listings, which have a different ISIN: confirm the share class and currency." : "No active listing of that company was found."}`] : []),
           ...(usedSuffix ? ["The exchange suffix was interpreted using compatible stored exchange codes. Verify the returned company, share class, exchange and currency before choosing a native ticker."] : []),
           ...(truncatedScan ? ["A search reached its 500-candidate backend cap. Other listings may exist; add a more specific name, country or exchange filter."] : []),
+          ...(nameToo ? [`${exact[0].ticker} is the ticker of ${exact[0].company}, and a much larger company is called "${query}". Use the one the user means.`] : []),
           ...(ranked.length > args.limit ? ["Additional candidates were omitted from the output. Increase limit or narrow the query before choosing a listing."] : []),
           ...(ranked.length ? [] : ["No matching stored listing was found in this bounded lookup. This does not prove the security does not exist."]),
           "ISIN identifies a security/share class, not necessarily a unique trading venue. Alternative venue listings of the same security are not diversification.",

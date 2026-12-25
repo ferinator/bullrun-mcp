@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { bullrunPost } from "../bullrun.js";
 import { requirePublicScope } from "../auth/scopes.js";
-import { strictRule } from "./strictInput.js";
-import { fractionToPct, toolResult } from "./etfData.js";
+import { strictItem } from "./strictInput.js";
+import { fractionToPct, sizeBasisWarnings, sizeSource, toolResult, type EtfUsdSize } from "./etfData.js";
 import { roundMetric } from "./etfAnalytics.js";
 
 /**
@@ -103,11 +103,8 @@ interface EtfScreenRow {
   currencyHedged?: boolean | null;
 }
 
-/** What a row is worth in US dollars (EtfUsdAmounts). The size is the whole fund's, not the listing's. */
-interface EtfUsdAmounts {
-  totalAssetsUsd?: number | null;
-  sizeBasis?: "STORED" | "STORED_CURRENCY_ASSUMED" | "HOLDINGS_VALUE" | null;
-  sizeAsOf?: string | null;
+/** What a row is worth in US dollars. */
+interface EtfUsdAmounts extends EtfUsdSize {
   avgTurnover90dUsd?: number | null;
 }
 
@@ -154,7 +151,7 @@ const inputSchema = {
     .describe("INCLUDES keeps funds holding the constituent. EXCLUDES keeps only funds with a holdings snapshot that confirms absence — funds with no snapshot are dropped, never assumed clean."),
   holdingMinWeightPct: z.number().min(0).max(100).optional()
     .describe("Minimum constituent weight in percentage points for holdingSearch to count as a match."),
-  rules: z.array(strictRule({
+  rules: z.array(strictItem("A rule", {
     metric: z.enum(SCREEN_METRICS).describe("Numeric metric to filter on."),
     operator: z.enum(OPERATORS).default(">=")
       .describe("Comparison operator. Use '..' for an inclusive between range with valueMax."),
@@ -211,8 +208,7 @@ function project(row: EtfScreenRow, usd: EtfUsdAmounts | undefined): Record<stri
     expenseRatioPct: fractionToPct(row.expenseRatio),
     yieldTtmPct: fractionToPct(row.yieldTtm),
     totalAssetsUsd: usd?.totalAssetsUsd ?? null,
-    ...(usd?.sizeBasis ? { sizeBasis: usd.sizeBasis } : {}),
-    ...(usd?.sizeAsOf ? { sizeAsOf: usd.sizeAsOf } : {}),
+    ...sizeSource(usd),
     totalAssets: row.totalAssets ?? null,
     nav: row.nav ?? null,
     holdingsCount: row.holdingsCount ?? null,
@@ -369,8 +365,7 @@ export function registerScreenEtfs(server: McpServer): void {
           else {
             warnings.push("Sizes are compared in totalAssetsUsd, one figure per fund across its listings. totalAssets is the stored figure in the fund's own currency, which is not named.");
             if (response.fundsWithoutSize) warnings.push(`${response.fundsWithoutSize} matching funds have no known size, among them currency-hedged share classes of large funds. They come last and could be larger than funds shown above them.`);
-            if (results.some(row => row.sizeBasis === "HOLDINGS_VALUE")) warnings.push("sizeBasis HOLDINGS_VALUE: no size is stored for the fund, so it is the total value of the issuer's complete holdings file on sizeAsOf, which covers all share classes of the fund.");
-            if (results.some(row => row.sizeBasis === "STORED_CURRENCY_ASSUMED")) warnings.push("sizeBasis STORED_CURRENCY_ASSUMED: the currency of the stored size could not be confirmed, so it was read as US dollars (UCITS funds) or the trading currency.");
+            warnings.push(...sizeBasisWarnings(results));
           }
         }
 

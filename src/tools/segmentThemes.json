@@ -1,0 +1,39 @@
+{
+  "defense": {
+    "name": "Defense",
+    "version": 2,
+    "aliases": [
+      "defense",
+      "military",
+      "defence"
+    ],
+    "buyerCountry": true,
+    "roles": {
+      "direct_contractor": "Direct contractor",
+      "manufacturer": "Manufacturer",
+      "subcontractor": "Subcontractor",
+      "dual_use": "Dual-use technology",
+      "military_services": "Military services",
+      "general_supplier": "General supplier"
+    }
+  },
+  "nuclear_energy": {
+    "name": "Nuclear Energy",
+    "version": 1,
+    "aliases": [
+      "nuclear energy",
+      "nuclear",
+      "nuclear power",
+      "atomic energy"
+    ],
+    "buyerCountry": false,
+    "roles": {
+      "power_plant_operator": "Plant operator",
+      "reactor_manufacturer": "Reactor manufacturer",
+      "uranium_producer": "Uranium producer",
+      "fuel_supplier": "Fuel supplier",
+      "component_supplier": "Component supplier",
+      "engineering_services": "Engineering and services"
+    }
+  }
+}

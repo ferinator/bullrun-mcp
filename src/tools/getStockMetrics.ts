@@ -27,6 +27,45 @@ interface Valuation {
   snapshotDate?: string | null;
 }
 
+/** GET /api/valuations/{ticker}/pe-history: all stored P/E ratios in one summary. */
+interface PeHistory {
+  from: string | null;
+  to: string | null;
+  days: number;
+  daysWithoutPe: number;
+  belowCurrentPct: number | null;
+  lowest: number | null;
+  lowerQuarter: number | null;
+  median: number | null;
+  upperQuarter: number | null;
+  highest: number | null;
+  years: Array<{ year: number; days: number; median: number | null }>;
+}
+
+/** Most US shares have daily figures since 2016, most others a few since 2026: under a year is no yardstick. */
+function peIsLongEnough(h: PeHistory): boolean {
+  return h.days >= 100 && Date.parse(h.to ?? "") - Date.parse(h.from ?? "") >= 365 * 86_400_000;
+}
+
+function pePast(h: PeHistory | null): Record<string, unknown> | null {
+  if (!h?.days) return null;
+  return {
+    since: h.from,
+    until: h.to,
+    days: h.days,
+    ...(h.daysWithoutPe ? { daysWithoutPe: h.daysWithoutPe } : {}),
+    lowest: h.lowest,
+    lowerQuarter: h.lowerQuarter,
+    median: h.median,
+    upperQuarter: h.upperQuarter,
+    highest: h.highest,
+    ...(peIsLongEnough(h) ? {
+      daysBelowTodaysPePct: h.belowCurrentPct,
+      medianByYear: Object.fromEntries(h.years.map((y) => [y.year, y.median])),
+    } : {}),
+  };
+}
+
 /** Say when the market cap and P/E were moved to the latest close, and from which snapshot. */
 function valuationBasis(v: Valuation): { basis?: string; snapshotDate?: string } {
   if (v.basis === "rolled-forward" && v.snapshotDate) return { basis: v.basis, snapshotDate: v.snapshotDate };
@@ -101,7 +140,7 @@ export function registerGetStockMetrics(server: McpServer): void {
       title: "Get stock metrics",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Fetch a consolidated metrics snapshot for a single stock by ticker: identity (company, exchange, currency, sector, industry, country, ISIN), latest daily price (OHLCV), latest valuation (market cap, P/E, dividend yield, annual dividend per share; market cap and P/E are at the latest close, moved there from the vendor's snapshot on its share count and EPS when that is older: basis \"rolled-forward\", snapshotDate the snapshot's date), the most recent reported financials (revenue, gross/operating income, EBITDA, net income, diluted EPS, free & operating cash flow, total debt, cash, total assets, equity) and a short company description. Prices are in the listing's trading currency; financials in their own sourceCurrency. " + TICKER_CONVENTION + " Read-only.",
+        "Fetch a consolidated metrics snapshot for a single stock by ticker: identity (company, exchange, currency, sector, industry, country, ISIN), latest daily price (OHLCV), latest valuation (market cap, P/E, dividend yield, annual dividend per share; market cap and P/E are at the latest close, moved there from the vendor's snapshot on its share count and EPS when that is older: basis \"rolled-forward\", snapshotDate the snapshot's date), how today's P/E compares with the company's own past (peHistory: range, quartiles, median by year and the share of days with a lower P/E; daily since 2016 for most US shares, only since 2026 for most others, so read since and days first), the most recent reported financials (revenue, gross/operating income, EBITDA, net income, diluted EPS, free & operating cash flow, total debt, cash, total assets, equity) and a short company description. Prices are in the listing's trading currency; financials in their own sourceCurrency. " + TICKER_CONVENTION + " Read-only.",
       inputSchema: {
         ticker: z.string().min(1)
           .describe("The stock ticker as Bullrun lists it, e.g. \"AAPL\", \"BMW\", \"NESN\", \"6324.T\", \"0700.HK\" or \"005930\". A bare numeric code is resolved when exactly one listing matches."),
@@ -123,17 +162,19 @@ export function registerGetStockMetrics(server: McpServer): void {
 
         // Each read keeps its own failure: a 429 on one of them is no evidence that
         // nothing is stored, so its section is null with a warning that says why.
-        const [valuationsRead, pricesRead, financialsRead, profileRead] = await Promise.all([
+        const [valuationsRead, pricesRead, financialsRead, profileRead, peHistoryRead] = await Promise.all([
           settle(bullrunGet<Valuation[]>(`/api/valuations/${enc}`, { limit: 1 })),
           settle(bullrunGet<Price[]>(`/api/prices/${enc}`, { limit: 1 })),
           settle(bullrunGet<Financials[]>(`/api/financials/${enc}`)),
           settle(bullrunGet<Profile>(`/api/stocks/${enc}/profile`)),
+          settle(bullrunGet<PeHistory>(`/api/valuations/${enc}/pe-history`)),
         ]);
         const reads = [
           ["The latest valuation", valuationsRead],
           ["The latest price", pricesRead],
           ["The latest reported financials", financialsRead],
           ["The company description and website", profileRead],
+          ["The P/E history", peHistoryRead],
         ] as const;
         if (reads.every(([, read]) => read.failure)) {
           const failure = reads.some(([, read]) => read.failure === "quota") ? "quota" : "unavailable";
@@ -145,6 +186,7 @@ export function registerGetStockMetrics(server: McpServer): void {
         const price = pricesRead.data?.[0] ?? null;
         const fin = pickLatestFinancials(financialsRead.data);
         const profile = profileRead.data;
+        const peHistory = peHistoryRead.data;
         const finPeriod = fin ? latestPeriod(fin, financialsRead.data ?? []) : null;
 
         const summary = profile?.longBusinessSummary ?? null;
@@ -174,6 +216,7 @@ export function registerGetStockMetrics(server: McpServer): void {
                 annualDividendPerShare: tidy(valuation.annualDividendPerShare),
               }
             : null,
+          peHistory: pePast(peHistory),
           latestFinancials: fin && finPeriod
             ? {
                 period: finPeriod.period,
@@ -213,6 +256,8 @@ export function registerGetStockMetrics(server: McpServer): void {
           warnings: [
             ...(price?.delayNotice ? [price.delayNotice] : []),
             ...failed,
+            ...(peHistory?.days && !peIsLongEnough(peHistory)
+              ? [`The stored P/E history of ${ticker} is short: ${peHistory.days} days since ${peHistory.from}. It cannot tell whether today's P/E is high or low for this company.`] : []),
             ...(fin?.dividendsPerShare != null ? dividendCurrencyWarnings(identity?.currency, [fin.sourceCurrency]) : []),
             ...(finPeriod?.warning ? [finPeriod.warning] : []),
             ...(fin && finPeriod ? reportedEbitdaWarnings([{

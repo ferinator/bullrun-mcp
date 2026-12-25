@@ -1,7 +1,15 @@
 import { bullrunGet } from "../bullrun.js";
 import { settle, type Settled, type Stock } from "./stockIdentity.js";
 
-export interface EtfProfile {
+/** A fund's size in US dollars (EtfUsdAmounts). It is the whole fund's, not the listing's. */
+export interface EtfUsdSize {
+  totalAssetsUsd?: number | null;
+  sizeBasis?: "STORED" | "STORED_CURRENCY_ASSUMED" | "HOLDINGS_VALUE" | null;
+  sizeAsOf?: string | null;
+}
+
+/** With amounts=usd the API adds the fund's size in US dollars. */
+export interface EtfProfile extends EtfUsdSize {
   ticker: string;
   /** Fund-level ISIN, shared by every venue listing of the same fund. */
   fundIsin?: string | null;
@@ -70,6 +78,10 @@ export interface EtfPrice {
   delayNotice?: string | null;
 }
 
+function searchListings(search: string): Promise<Settled<FundListing[]>> {
+  return settle(bullrunGet<FundListing[]>("/api/etfs", { search, includeSecondary: true, includeInactive: true, limit: 100 }));
+}
+
 export async function findExactEtf(ticker: string): Promise<Stock | null> {
   return (await readExactEtf(ticker)).data;
 }
@@ -79,15 +91,64 @@ export async function readExactEtf(ticker: string): Promise<Settled<Stock>> {
   const normalized = ticker.trim().toUpperCase();
   if (!normalized) return { data: null, failure: null };
 
-  const matches = await settle(
-    bullrunGet<Stock[]>("/api/etfs", {
-      search: normalized,
-      includeSecondary: true,
-      includeInactive: true,
-      limit: 100,
-    }),
-  );
+  const matches = await searchListings(normalized);
   return { data: matches.data?.find((row) => row.ticker?.toUpperCase() === normalized) ?? null, failure: matches.failure };
+}
+
+interface FundListing extends Stock { fundIsin?: string | null; lifecycleStatus?: string | null }
+
+/** What a typed fund ticker stands for. */
+export interface FundTicker {
+  typed: string;
+  /** The listing to read, or the typed ticker itself when no listing matches. */
+  ticker: string;
+  listing: Stock | null;
+  /** Which listing was taken when the exchange ending was left off, or that another fund has the same symbol. */
+  note: string | null;
+}
+
+const isinOf = (row: FundListing) => (row.fundIsin ?? row.isin)?.toUpperCase() ?? null;
+
+/** The active listings called VWCE.DE, VWCE.MI ... for "VWCE". */
+function listingsOfSymbol(symbol: string, rows: FundListing[]): FundListing[] {
+  return rows.filter((row) => row.ticker?.toUpperCase().split(".")[0] === symbol
+    && ["ACTIVE", "RENAMED"].includes(row.lifecycleStatus?.toUpperCase() ?? "ACTIVE"));
+}
+
+/** SPYI is a US income fund; in Europe the letters stand for the world fund SPYI.DE. */
+function sameSymbolNote(typed: string, exact: FundListing, rows: FundListing[]): string | null {
+  const others = new Map(listingsOfSymbol(typed, rows).filter((row) => isinOf(row) && isinOf(row) !== isinOf(exact))
+    .map((row) => [isinOf(row), `${row.ticker} (${row.company ?? "name unknown"})`]));
+  return others.size ? `${typed} is read as ${exact.company ?? "the listing of that name"}${exact.exchange ? `, ${exact.exchange}` : ""}. Another fund has the same symbol: ${[...others.values()].join(", ")}.` : null;
+}
+
+/**
+ * People and factsheets write VWCE and IWDA; the listings are VWCE.DE and IWDA.AS. A ticker that is
+ * a listing is taken as it is. Otherwise its symbol counts when all listings with it are one fund.
+ * Of those the one in the currency most of the given funds share is read, so their returns compare.
+ */
+export async function resolveFundTickers(tickers: string[]): Promise<FundTicker[]> {
+  const found = await Promise.all(tickers.map(async (ticker) => {
+    const typed = ticker.trim().toUpperCase();
+    const rows = typed ? (await searchListings(typed)).data ?? [] : [];
+    const exact = rows.find((row) => row.ticker?.toUpperCase() === typed);
+    if (exact) return { typed, listings: [exact], note: sameSymbolNote(typed, exact, rows) };
+    const listings = listingsOfSymbol(typed, rows);
+    return { typed, listings: new Set(listings.map((row) => isinOf(row) ?? row.ticker)).size === 1 ? listings : [], note: undefined };
+  }));
+  const inCurrency = new Map<string, number>();
+  for (const { listings } of found) {
+    for (const currency of new Set(listings.map((row) => row.currency ?? ""))) inCurrency.set(currency, (inCurrency.get(currency) ?? 0) + 1);
+  }
+  const shared = (row: FundListing) => inCurrency.get(row.currency ?? "") ?? 0;
+  return found.map(({ typed, listings, note }) => {
+    if (!listings.length) return { typed, ticker: typed, listing: null, note: null };
+    const listing = listings.reduce((best, row) => shared(row) > shared(best) ? row : best);
+    const all = listings.map((row) => row.ticker);
+    return { typed, ticker: listing.ticker, listing, note: note !== undefined ? note : all.length === 1
+      ? `${typed} is listed as ${listing.ticker}.`
+      : `${typed} is one fund listed as ${all.join(", ")}; ${listing.ticker} (${listing.currency ?? "currency unknown"}) is used here.` };
+  });
 }
 
 /** ETF profile ratios are stored as decimal fractions (0.002 = 0.2%). */
@@ -157,6 +218,22 @@ export function etfSummary(row: Stock, profile: EtfProfile | null): Record<strin
     primaryTicker: row.primaryTicker,
     isPrimaryListing: row.primaryTicker == null,
   };
+}
+
+/** Where a size in US dollars comes from, for the rows that have one. */
+export function sizeSource(size: EtfUsdSize | null | undefined): Record<string, unknown> {
+  return {
+    ...(size?.sizeBasis ? { sizeBasis: size.sizeBasis } : {}),
+    ...(size?.sizeAsOf ? { sizeAsOf: size.sizeAsOf } : {}),
+  };
+}
+
+/** What a reader has to know about the size bases that occur in these rows. */
+export function sizeBasisWarnings(rows: Array<Record<string, unknown>>): string[] {
+  const warnings: string[] = [];
+  if (rows.some(row => row.sizeBasis === "HOLDINGS_VALUE")) warnings.push("sizeBasis HOLDINGS_VALUE: no size is stored for the fund, so it is the total value of the issuer's complete holdings file on sizeAsOf, which covers all share classes of the fund.");
+  if (rows.some(row => row.sizeBasis === "STORED_CURRENCY_ASSUMED")) warnings.push("sizeBasis STORED_CURRENCY_ASSUMED: the currency of the stored size could not be confirmed, so it was read as US dollars (UCITS funds) or the trading currency.");
+  return warnings;
 }
 
 export async function mapWithConcurrency<T, R>(

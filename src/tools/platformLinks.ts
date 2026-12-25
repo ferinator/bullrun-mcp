@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { etfScreenParams, stockScreenParams } from "./screenLinks.js";
+import { issuerName, sameIssuer, type DiscoveryStock } from "./stockDiscoveryData.js";
 
 export interface PlatformLink {
   label: string;
@@ -63,7 +64,7 @@ const STOCK_TOOLS = new Set([
 const ETF_TOOLS = new Set(["get_etf_snapshot", "get_etf_holdings", "get_etf_timeseries", "get_etf_exposures", "get_etf_risk", "simulate_etf_cost"]);
 const LINKED_TOOLS = new Set([
   "search_stocks", "screen_stock_presets", "find_stock_peers", "get_stock_price_history", "get_company_news",
-  "get_corporate_calendar", "compare_company_exposures", "get_company_risk_history", "get_company_data_coverage",
+  "get_corporate_calendar", "compare_company_exposures", "analyze_basket", "get_company_risk_history", "get_company_data_coverage",
   ...STOCK_TOOLS, ...ETF_TOOLS, "compare_stocks", "screen_stocks", "screen_risk_board", "get_risk_movers", "search_etfs", "screen_etfs", "query_etfs",
   "get_etf_fund", "get_etf_index_group", "get_etf_filter_options", "compare_etfs", "analyze_etf_overlap", "analyze_portfolio_fit",
   "get_global_markets_overview", "get_country_macro", "get_macro_indicators", "get_macro_history", "get_valuation_model", "screen_valuation_model",
@@ -93,6 +94,17 @@ const MACRO_PATH: Record<string, string> = {
   household_credit: "household-credit", business_confidence: "business-confidence", consumer_confidence: "consumer-confidence", macro_stress: "stress",
 };
 
+/** The first candidate of a name search, when the search can only have meant that company: it found
+ * no other, or this one is called what was typed ("Nestle", not "Samsung"). */
+function searchedCompany(payload: Payload): DiscoveryStock | null {
+  const found = rows(payload.candidates) as unknown as DiscoveryStock[];
+  const first = found[0];
+  const name = issuerName(first?.company);
+  if (!name || !text(first.ticker) || first.quoteType && first.quoteType.toUpperCase() !== "EQUITY") return null;
+  const onlyOne = found.length === count(payload.candidateCount) && found.every(row => sameIssuer(first, row));
+  return onlyOne || issuerName(payload.normalizedQuery) === name ? first : null;
+}
+
 /** Map each tool to implemented app routes, using normalized response state where available.
  * Related destinations explicitly disclose any state the app cannot reproduce. */
 export function continuationFor(toolName: string, args: Payload, payload: Payload): PlatformLink | null {
@@ -101,7 +113,25 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
 
   if (toolName === "search_stocks") {
     const ticker = text(payload.resolvedTicker);
+    const company = ticker ? null : searchedCompany(payload);
+    if (company) return link(`/stocks/${encodeURIComponent(company.ticker)}`, `Explore ${company.ticker}'s charts and financials`,
+      `Opens ${company.company}, the first match for this name. ${FOLLOW_STOCK} Other listings and companies are in the result.`);
     return ticker ? link(`/stocks/${encodeURIComponent(ticker)}`, `Explore ${ticker}'s charts and financials`, `Opens the uniquely resolved listing. ${FOLLOW_STOCK} Ambiguous or suggested candidates are not automatically selected.`) : null;
+  }
+  if (toolName === "analyze_basket") {
+    const lines = rows(payload.holdings).filter(row => text(row.ticker)).sort((a, b) => count(b.weightPct) - count(a.weightPct));
+    if (!lines.length) return null;
+    // The page has no figures that a fund and a stock share, so it opens the largest position with others of its kind.
+    const [largest] = lines;
+    const alike = lines.filter(row => row.type === largest.type);
+    const slug = (row: Payload) => encodeURIComponent(text(row.ticker));
+    const kind = largest.type === "fund" ? "funds" : "stocks";
+    if (alike.length === 1) return link(largest.type === "fund" ? `/etfs/${slug(largest)}#etf-holdings` : `/stocks/${slug(largest)}`,
+      largest.type === "fund" ? `See ${text(largest.ticker)}'s holdings by weight` : `Explore ${text(largest.ticker)}'s charts and financials`,
+      `Opens the largest position of the mix. ${largest.type === "fund" ? FOLLOW_FUND : FOLLOW_STOCK}`);
+    return link(`/compare/${alike.slice(0, 4).map(row => slug(row).toLowerCase()).join("-vs-")}`,
+      alike.length > 4 ? `Compare the four largest ${kind} side by side` : `Compare the ${kind} of this mix side by side`,
+      `Sets price charts and key figures${kind === "funds" ? " and fees" : ""} next to each other. The weights and the companies behind the mix are not on that page.`);
   }
   if (toolName === "get_stock_price_history") {
     const ticker = tickerOf(payload, args);
@@ -157,7 +187,7 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
   if (toolName === "screen_stocks" && payload.action !== "list_presets" || toolName === "screen_stock_presets" && payload.action === "run") {
     const query = record(payload.query);
     // Carry only the normalized screen criteria. Evidence stays on the server.
-    const segment = query.theme === "defense" ? {
+    const segment = text(query.theme) ? {
       theme: query.theme, roles: query.roles, verification: query.verification,
       buyerCountry: query.buyerCountry, evidenceFrom: query.evidenceFrom, evidenceTo: query.evidenceTo,
       includeHistorical: query.includeHistorical, limit: query.limit,
@@ -178,7 +208,7 @@ export function continuationFor(toolName: string, args: Payload, payload: Payloa
       countries: countries.length ? countries : text(filter.country) ? [text(filter.country)] : [], sortBy: sort, order,
     });
     return link("/screener", "Open and save this stock screen", segment
-      ? "Opens the same defense filters, evidence period, ranking and result limit in the stock screener."
+      ? "Opens the same theme, evidence filters, rules, ranking and result limit in the stock screener."
       : "Opens the same rules, reporting window, listing filters and sort in the interactive screener, where the screen can be adjusted and saved to a free account. The app displays its own result page size and compares money amounts without converting currencies, so a screen across countries can list other companies.",
       short ?? new URLSearchParams({ filter: JSON.stringify(filter), sortBy: sort, order, includeInactive: String(includeInactive) }));
   }

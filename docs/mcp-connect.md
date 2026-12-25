@@ -60,7 +60,7 @@ credit above.
 
 ## Protocol compatibility and response size
 
-Bullrun 0.10.1 supports the current MCP 2026-07-28 protocol and older clients that use
+Bullrun 0.10.2 supports the current MCP 2026-07-28 protocol and older clients that use
 an `initialize` handshake, over the same server URLs. Existing authentication and
 tool access do not change. Reconnect if your assistant keeps an older cached catalog.
 
@@ -155,7 +155,8 @@ See [Claude's current setup guide](https://support.claude.com/en/articles/111751
    If unavailable, check [account and workspace permissions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
    with your admin.
 2. Name the connection Bullrun, enter `https://mcp.bull-run.org/research/mcp` and choose
-   **No authentication**.
+   **No authentication**. For portfolios and saved research enter
+   `https://mcp.bull-run.org/account/mcp` instead, choose **OAuth** and sign in with Google.
 3. Review the warning. If you agree, choose **Create as a plugin**. Review the discovered tools,
    then select Bullrun in a conversation.
 
@@ -198,12 +199,14 @@ Then run `/mcp` inside Claude Code and choose **Authenticate** next to `bullrun`
 If the public endpoint is already configured, replace that configuration using the client's
 server-management controls rather than adding two copies of the same tool catalog.
 
-## Cursor
+## Cursor / Grok Build
 
-One-click — paste this into your browser (or use an "Add to Cursor" button that points here):
+Cursor is now called Grok Build. Its link format and configuration files are unchanged.
+
+One-click: use **Add to Cursor / Grok Build** on [bull-run.org/mcp](https://bull-run.org/mcp), or paste this into your browser:
 
 ```
-cursor://anysphere.cursor-deeplink/mcp/install?name=bullrun&config=eyJ1cmwiOiJodHRwczovL21jcC5idWxsLXJ1bi5vcmcvcmVzZWFyY2gvbWNwIn0=
+cursor://anysphere.cursor-deeplink/mcp/install?name=bullrun&config=eyJ1cmwiOiJodHRwczovL21jcC5idWxsLXJ1bi5vcmcvcmVzZWFyY2gvbWNwIn0%3D
 ```
 
 Or edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (per-project):
@@ -218,13 +221,18 @@ Or edit `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (per-project):
 }
 ```
 
-This configuration is anonymous. For portfolios and saved research, change the URL to
-`https://mcp.bull-run.org/account/mcp`, then open **Cursor → Settings → MCP** and use
-the authentication control next to Bullrun.
+This configuration is anonymous. Portfolios and saved research are not available here yet,
+because the account endpoint does not accept sign-in from Cursor / Grok Build.
 
 ## VS Code (Copilot agent mode)
 
-Add `.vscode/mcp.json` to your workspace (or use the global config):
+One-click: use **Add to VS Code** on [bull-run.org/mcp](https://bull-run.org/mcp), or paste this into your browser:
+
+```
+vscode:mcp/install?%7B%22name%22%3A%22bullrun%22%2C%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.bull-run.org%2Fresearch%2Fmcp%22%7D
+```
+
+Or add `.vscode/mcp.json` to your workspace (or use the global config):
 
 ```json
 {
@@ -239,6 +247,12 @@ Add `.vscode/mcp.json` to your workspace (or use the global config):
 
 The public URL above is anonymous. Replace it with
 `https://mcp.bull-run.org/account/mcp` when you want VS Code to prompt for account authorization.
+
+Then start a new chat and choose **Agent** below the text box. In **Ask** mode Copilot gets none of
+Bullrun's tools and answers that it cannot reach your account.
+
+To connect another Google account, run **Authentication: Remove Dynamic Authentication Providers** from
+the command palette first. Uninstalling Bullrun or updating VS Code keeps the old sign-in.
 
 ## Other MCP clients
 

@@ -80,7 +80,7 @@ export async function unknownFilterWarnings(filter: { sector?: string; industry?
   if (filter.industry && industries.length && !industries.some(name => classificationKey(name) === wanted)) {
     const words = filter.industry.toLowerCase().match(/[a-z]{4,}/g) ?? [];
     const near = industries.filter(name => words.some(word => name.toLowerCase().includes(word))).slice(0, 8);
-    warnings.push(`Bullrun has no industry called "${filter.industry}".${near.length ? ` Close ones: ${near.join(", ")}.` : ""}`);
+    warnings.push(`Bullrun has no industry called "${filter.industry}".${near.length ? ` Close ones: ${near.join(", ")}.` : ""}${/defen[cs]e|militar|weapon/i.test(filter.industry) ? ' Companies with military business in any industry: theme "defense".' : ""}`);
   }
   const countries = stored("countries");
   for (const country of filter.countries) {

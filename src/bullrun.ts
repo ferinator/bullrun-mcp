@@ -12,6 +12,7 @@ import { gatewayHeaders } from "./gateway/mcprush.js";
 import { clientIpHeaders } from "./usage/clientIp.js";
 import { SCREEN_MAX_WAIT_MS, SCREEN_PATHS, screenGate } from "./usage/screenGate.js";
 import { parseQuotaNotice } from "./usage/allowance.js";
+import { fetchWhenUp } from "./upstream.js";
 import { operationHeaders, parseCapacityNotice, capacityMessage } from "./usage/operation.js";
 
 /** Where each tool call is reported (usage/invocations.ts); a refused call must still be counted. */
@@ -87,10 +88,7 @@ export async function bullrunGet<T>(path: string, params?: QueryParams, timeoutM
 
   let res: Response;
   try {
-    res = await fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(upstreamTimeout(timeoutMs)),
-    });
+    res = await fetchWhenUp(url, () => ({ headers, signal: AbortSignal.timeout(upstreamTimeout(timeoutMs)) }));
   } catch (err) {
     noteUpstreamFailure();
     const reason = err instanceof Error ? err.message : String(err);
@@ -184,16 +182,16 @@ async function sendPost<T>(url: URL, body: unknown, timeoutMs?: number): Promise
   }
   addMcpUsageHeaders(headers);
 
-  const signal = AbortSignal.timeout(upstreamTimeout(timeoutMs));
   const writes = beginPotentialWrite(url);
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetchWhenUp(url, () => ({
       method: "POST",
       headers,
       body: serialized,
-      signal,
-    });
+      signal: AbortSignal.timeout(upstreamTimeout(timeoutMs)),
+      // The answer to the assistant waits for the usage report, so that one is tried once.
+    }), url.pathname === MCP_TOOL_REPORT_PATH ? 0 : undefined);
   } catch (err) {
     if (writes) writes.uncertain = true;
     noteUpstreamFailure();

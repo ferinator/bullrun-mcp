@@ -1,8 +1,8 @@
 {
   "name": "bullrun",
-  "displayName": "Bullrun: Global Stock & UCITS ETF Research",
+  "displayName": "Bullrun: Stock Market Data & UCITS ETF Research",
   "version": "1.0.2",
-  "description": "Research global stocks and UCITS ETFs in Claude. Compare fees, holdings, financials and company risks. No account or API key required. Each anonymous network gets 500 successful calls per rolling 24 hours for free.",
+  "description": "Stock market data, stock analysis and a stock screener in Claude, with dividends, earnings, company risks and UCITS ETF comparison. No account or API key required. Each anonymous network gets 500 successful calls per rolling 24 hours for free.",
   "author": {
     "name": "Bullrun",
     "email": "bullrun-info@protonmail.com",
@@ -13,6 +13,10 @@
   "license": "MIT",
   "keywords": [
     "stocks",
+    "stock-market",
+    "stock-analysis",
+    "stock-screener",
+    "dividends",
     "etf",
     "ucits",
     "investing",

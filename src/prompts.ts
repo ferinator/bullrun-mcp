@@ -253,7 +253,7 @@ export function registerPrompts(server: McpServer): void {
             text:
               "Brief me on global markets today." +
               line("Emphasis", region) +
-              "\n\nCall get_global_markets_overview (add the news section), then get_country_macro for the emphasised country if one is named and get_risk_movers for notable company risk changes this week. Keep it short: what moved, where rates and yields stand, what is on the calendar, and one or two macro risks worth watching. Use get_macro_history when a longer trend would help.",
+              "\n\nCall get_global_markets_overview (add the news section), then get_country_macro for the emphasised country if one is named and screen_risk_board with changedWithinDays=7 and minMarketCapUsd=1000000000 for notable company risk changes this week. Keep it short: what moved, where rates and yields stand, what is on the calendar, and one or two macro risks worth watching. Use get_macro_history when a longer trend would help.",
           },
         },
       ],

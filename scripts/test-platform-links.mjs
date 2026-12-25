@@ -83,6 +83,20 @@ test("a defense handoff carries the buyer separately from the issuer and leaves 
 test("discovery links preserve preset rules and avoid choosing ambiguous stock listings", () => {
   assert.equal(continuationFor("search_stocks", {}, { resolvedTicker: null, candidates: [{ ticker: "BMW" }, { ticker: "BMW3" }] }), null);
   assert.equal(destination("search_stocks", {}, { resolvedTicker: "BMW" }).url.pathname, "/stocks/BMW");
+  const search = (normalizedQuery, candidates, candidateCount = candidates.length) => continuationFor("search_stocks", {}, { resolvedTicker: null, normalizedQuery, candidates, candidateCount });
+  const listed = (ticker, company, extra = {}) => ({ ticker, company, quoteType: "EQUITY", ...extra });
+  // One company, whatever was typed.
+  assert.match(search("rheinmetal", [listed("RHM", "Rheinmetall AG")]).url, /\/stocks\/RHM\?/);
+  assert.match(search("novo", [listed("NVO", "Novo Nordisk"), listed("NOVO-B", "Novo Nordisk A/S", { primaryTicker: "NVO" })]).url, /\/stocks\/NVO\?/);
+  // Several, one of them called what was typed.
+  const nestle = search("Nestle", [listed("NESN", "Nestl\u00e9 S.A."), listed("NESTLEIND.NS", "Nestle India Ltd.")]);
+  assert.match(nestle.url, /\/stocks\/NESN\?/);
+  assert.match(nestle.description, /Nestl\u00e9 S\.A\., the first match/);
+  // Nobody can say which company is meant, or the list was cut before that was clear.
+  assert.equal(search("Samsung", [listed("005930", "Samsung Electronics Co., Ltd."), listed("028260", "Samsung C&T Corporation")]), null);
+  assert.equal(search("samsung", [listed("005930", "Samsung Electronics Co., Ltd.")], 26), null);
+  assert.equal(search("vwce", [listed("VWCE.DE", "Vanguard FTSE All-World", { quoteType: "ETF" })]), null);
+  assert.equal(search("nothing", []), null);
   const query = { rules: [{ metric: "peRatio", operator: "<=", value: "20", groupId: 1 }], lookbackMode: "annual", lookback: 3,
     countries: ["Germany"], sortBy: "peRatio", order: "asc" };
   const preset = destination("screen_stock_presets", {}, { action: "run", query }).url;
@@ -100,6 +114,22 @@ test("discovery links preserve preset rules and avoid choosing ambiguous stock l
     assert.ok(link.description.includes("not"));
     assert.equal(url.searchParams.has("since"), false);
   }
+});
+
+test("a mix opens its largest positions side by side", () => {
+  const mix = (...lines) => ({ holdings: lines.map(([ticker, type, weightPct]) => ({ ticker, type, weightPct })) });
+  const funds = destination("analyze_basket", {}, mix(["EIMI.L", "fund", 20], ["NVDA", "stock", 20], ["IWDA.AS", "fund", 60]));
+  assert.equal(funds.url.pathname, "/compare/iwda.as-vs-eimi.l");
+  assert.equal(funds.link.label, "Compare the funds of this mix side by side");
+  // A fund and a stock have no figures in common on that page.
+  const mixed = destination("analyze_basket", {}, mix(["NVDA", "stock", 20], ["VWCE.DE", "fund", 80]));
+  assert.equal(mixed.url.pathname + mixed.url.hash, "/etfs/VWCE.DE#etf-holdings");
+  const five = destination("analyze_basket", {}, mix(["A", "stock", 1], ["B", "stock", 50], ["C", "stock", 20], ["D", "stock", 19], ["E", "stock", 10]));
+  assert.equal(five.url.pathname, "/compare/b-vs-c-vs-d-vs-e");
+  assert.match(five.link.label, /four largest stocks/);
+  assert.equal(destination("analyze_basket", {}, mix(["VWCE.DE", "fund", 100])).url.pathname, "/etfs/VWCE.DE");
+  assert.equal(destination("analyze_basket", {}, mix(["NVDA", "stock", 100])).url.pathname, "/stocks/NVDA");
+  assert.equal(five.url.href.includes("50"), false);
 });
 
 test("risk-board links preserve multi-band coverage and every supported sort", () => {

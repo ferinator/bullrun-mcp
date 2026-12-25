@@ -1,6 +1,6 @@
-# Bullrun: Global Stock & UCITS ETF Research
+# Bullrun: Stock Market Data & UCITS ETF Research
 
-An MCP server for researching stocks and ETFs beyond the US. Find global stock candidates, compare UCITS ETF costs and overlap, and inspect company risks from your MCP client. Every figure shows its date, reporting period and native currency, and missing data is reported as unknown. **Public research needs no API key or Bullrun account.** Connect your free Bullrun account when you want to save research, read your portfolios or create a reviewable paper-portfolio draft.
+A free MCP server with stock market data for Claude, ChatGPT, VS Code and other AI apps: stock analysis, a stock screener, dividends, earnings, insider trades, company risk, portfolio analysis and UCITS ETF comparison, for the US, Europe and Asia. Every figure shows its date, reporting period and native currency, and missing data is reported as unknown. **Public research needs no API key or Bullrun account.** Connect your free Bullrun account when you want to save research, read your portfolios or create a reviewable paper-portfolio draft.
 
 **Free for everyone: 500 successful MCP tool calls per rolling 24 hours.** Bullrun has no paid plans; it runs on voluntary donations, which don't change any allowance ([how it's funded](https://bull-run.org/pricing)). Connect the account endpoint through OAuth for an allowance of your own. Website screening and manual research have separate allowances.
 
@@ -48,7 +48,9 @@ On the full catalog or account connection, use the prompt menu for `find_ml_cand
 
 ## Tools
 
-Version 0.10.1 exposes 49 focused tools in both hosted and local builds (40 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
+Version 0.10.2 exposes 49 focused tools in both hosted and local builds (40 research tools on the research-only and marketplace connections). The exact tools and parameters are available through MCP `tools/list`.
+
+Version 0.10.2 gives the server a name, a description and a logo that apps such as VS Code can show. `get_global_markets_overview` can list what moved in the last session, `get_stock_metrics` can show how a P/E ratio compares with its past, and `screen_stocks` finds defense and nuclear companies with the evidence for each. Screens with a market cap limit reach small companies, fund symbols such as VWCE work without an exchange ending, and a tool refuses arguments it does not have instead of ignoring them.
 
 Version 0.10.1 corrects answers and shortens two of them. A year whose dividend payments are partly missing is marked instead of read as a cut, and payout ratios of London shares no longer divide pence by pounds. `search_etfs` lists the funds that track the named index first, largest first. A daily bar of `get_stock_price_history` is its date, prices and volume; pass `includeReturns: true` for each day's change and drawdown. `get_forward_estimates` returns the newest snapshot; pass `history: true` for the older ones.
 
@@ -77,6 +79,9 @@ The consolidated tools preserve existing defaults and fetch extra analysis only 
 - `screen_stocks({action: "list_presets"})` lists transparent rules without running a screen. Pass a `preset` such as `profitable_value` to run it, or supply custom `rules`; do not combine preset and custom rule inputs.
 - Custom `rules` cover 61 metrics: growth, margins, ROE and ROIC, debt, valuation multiples, free-cash-flow yield, price performance, volatility and the risk score. Money amounts are compared in US dollars, and every row names its currencies.
 - `analyze_basket({holdings: [{ticker: "IWDA.L", weight: 70}, {ticker: "NVDA", weight: 30}]})` opens every fund and adds up the companies behind the mix, with sectors, countries, currencies, fees and how much could be opened. It needs no account and stores nothing.
+- `get_global_markets_overview({sections: ["movers"]})` lists the stocks that rose and fell most in the last session, among companies above $10 billion and among all sizes, with unusual volume and sector averages.
+- `get_stock_metrics` sets today's P/E against the company's own past in `peHistory`. Most US shares have daily figures since 2016, most others only since 2026; `since` and `days` say how much is stored.
+- `compare_etfs` and `analyze_basket` accept a fund without its exchange ending, such as `VWCE`, when the symbol belongs to one fund.
 - `compare_etfs({tickers: [...], include: ["overlap"]})` returns pairwise shared holdings, weighted overlap, snapshot dates and partial-coverage warnings. Other comparison modules can be requested alongside overlap.
 - `get_portfolio_analytics({portfolioId, candidateTicker, includeLookThrough: true})` adds ETF/direct-holding duplicate exposure. It requires portfolio access and retains the selected `privacyMode`; ordinary analytics does not fetch holdings look-through.
 
